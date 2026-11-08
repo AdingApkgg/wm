@@ -1,0 +1,26 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "vite/client",
+      "node"
+    ],
+    "outDir": "dist-types",
+    "rootDir": "."
+  },
+  "include": [
+    "src/**/*.ts",
+    "vite.config.ts"
+  ],
+  "references": [
+    {
+      "path": "../../packages/gameplay"
+    },
+    {
+      "path": "../../packages/audio"
+    },
+    {
+      "path": "../../packages/chart-engine"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/chart-engine" },
+    { "path": "packages/gameplay" },
+    { "path": "packages/audio" },
+    { "path": "apps/web" }
+  ]
+}

@@ -1,0 +1,320 @@
+/**
+ * The judge: everything that turns presses into grades, combos and achievement.
+ *
+ * The session owns no DOM, no audio and no renderer. It is fed a clock, a layout and the live input
+ * state, and reports through hooks — so the same code runs under the app's canvas renderer and under
+ * a bare test harness.
+ */
+import type { Note as MceNote } from '@wmai/chart-engine/types';
+import { type Area, areaSequence } from './areas';
+import type { Playable } from './play';
+import { type Layout, isWifi, pointAlongPath, wifiRays } from './slide';
+import { DX, NW, PT, SLIDE_WIN, WIN, WIN_TOUCH, breakExtra, downgrade, grade } from './scoring';
+import type { ClearType, Judgment } from './types';
+
+/** How many sensors ahead of the trace a press may land — a fast drag skips a frame or two. */
+const TRACE_LOOKAHEAD = 3;
+
+/** Live input, as far as the judge cares. */
+export interface InputState {
+  isHeld(button: number): boolean;
+  isAreaHeld(area: Area): boolean;
+}
+
+/** Sounds a judged press may want; the app maps them to the bank. */
+export type HitSound = 'tap' | 'break' | 'hold' | 'slide' | 'touch';
+
+export interface JudgeHooks {
+  onJudgment?(note: Playable, judgment: Judgment, early: boolean, absDelta: number): void;
+  onCombo?(combo: number): void;
+  /** Drop the note from the field; `starHeadOnly` keeps its track running. */
+  onConsume?(note: Playable, starHeadOnly: boolean): void;
+  /** A hold the player is holding right now — drives the engine's glow. */
+  onHeldChange?(note: Playable, held: boolean): void;
+  onSound?(sound: HitSound): void;
+}
+
+interface ActiveNote {
+  n: Playable;
+  judged: boolean;
+  judgment?: Judgment;
+  /** hold / touch-hold: head grade, held back until the tail decides the final one */
+  head?: Judgment;
+  headEarly?: boolean;
+  held?: number;
+  /** slide track: the sensors to trace, and how far the trace has got */
+  seq?: Area[];
+  /** layout radius the sequence was derived at — a resize invalidates it */
+  seqRadius?: number;
+  trackIdx?: number;
+}
+
+export interface SessionOptions {
+  layout(): Layout;
+  input: InputState;
+  hooks?: JudgeHooks;
+}
+
+export class JudgeSession {
+  private active: ActiveNote[] = [];
+  private nextIdx = 0;
+
+  private combo = 0;
+  private maxCombo = 0;
+  private ach = 0;
+  private brkEx = 0;
+  private dxSc = 0;
+  private readonly maxBrk: number;
+  private readonly totalW: number;
+  private readonly basePt: number;
+  private readonly maxDx: number;
+
+  readonly counts: Record<Judgment, number> = { critical: 0, perfect: 0, great: 0, good: 0, miss: 0 };
+
+  constructor(
+    private readonly notes: Playable[],
+    readonly options: SessionOptions,
+    /** Seconds a note spends approaching, so spawn happens early enough to judge. */
+    readonly approach: number,
+  ) {
+    this.maxBrk = notes.filter((n) => n.isBreak).length;
+    this.totalW = notes.reduce((a, n) => a + (n.isBreak ? NW.break : weightOf(n)), 0);
+    this.basePt = this.totalW > 0 ? 100 / this.totalW : 0;
+    this.maxDx = notes.length * 3;
+  }
+
+  private get hooks(): JudgeHooks { return this.options.hooks ?? {}; }
+  private get layout(): Layout { return this.options.layout(); }
+
+  get dxScore(): number { return this.dxSc; }
+  get dxMax(): number { return this.maxDx; }
+  get currentCombo(): number { return this.combo; }
+  get bestCombo(): number { return this.maxCombo; }
+  get noteCount(): number { return this.notes.length; }
+
+  /** Chart order accessor, for tests and debug tooling. */
+  noteAt(i: number): Playable | undefined { return this.notes[i]; }
+
+  /** The sensors a spawned slide has to be traced through, in order. */
+  traceAreas(i: number): Area[] {
+    const a = this.active.find((x) => x.n === this.notes[i]);
+    return a ? this.seqFor(a) : [];
+  }
+
+  /** Everything spawned and judged — the run is over. */
+  get settled(): boolean {
+    return this.nextIdx >= this.notes.length && this.active.length === 0;
+  }
+
+  achievement(): number {
+    return this.ach + (this.maxBrk > 0 ? this.brkEx / this.maxBrk : 0);
+  }
+
+  clearType(): ClearType {
+    const a = this.achievement();
+    const total = Object.values(this.counts).reduce((s, v) => s + v, 0);
+    if (a < 80 || total < this.notes.length) return 'FAILED';
+    if (this.counts.miss) return 'CLEAR';
+    if (this.counts.good) return 'FC';
+    if (this.counts.great) return 'FC+';
+    if (this.counts.perfect) return 'AP';
+    return 'AP+';
+  }
+
+  /** Spawn due notes, advance holds and time out misses. `t` is song time in seconds. */
+  advance(t: number, dt: number) {
+    this.spawn(t);
+    this.updateHolds(t, dt);
+    this.checkMiss(t);
+  }
+
+  pressButton(button: number, t: number) {
+    let best: ActiveNote | null = null;
+    let bestD = Infinity;
+    for (const a of this.active) {
+      const n = a.n;
+      if (a.judged || n.button !== button) continue;
+      if (n.kind !== 'tap' && n.kind !== 'hold' && n.kind !== 'slide-head') continue;
+      if (n.kind === 'hold' && a.head) continue;
+      const d = Math.abs(t - n.time);
+      if (d < bestD && d <= WIN.miss) { bestD = d; best = a; }
+    }
+    if (!best) return;
+    this.hooks.onSound?.(soundFor(best.n));
+    const delta = t - best.n.time;
+    const j = grade(Math.abs(delta), WIN);
+    if (best.n.kind === 'hold') { best.head = j; best.headEarly = delta < 0; }
+    else this.settle(best, j, delta < 0, Math.abs(delta));
+  }
+
+  pressArea(area: Area, t: number) {
+    this.trace(area, t);
+
+    let best: ActiveNote | null = null;
+    let bestD = Infinity;
+    for (const a of this.active) {
+      const n = a.n;
+      if (a.judged || n.area !== area) continue;
+      if (n.kind !== 'touch' && n.kind !== 'touch-hold') continue;
+      if (n.kind === 'touch-hold' && a.head) continue;
+      const d = Math.abs(t - n.time);
+      if (d < bestD && d <= WIN_TOUCH.miss) { bestD = d; best = a; }
+    }
+    if (!best) return;
+    this.hooks.onSound?.('touch');
+    const delta = t - best.n.time;
+    const j = grade(Math.abs(delta), WIN_TOUCH);
+    if (best.n.kind === 'touch-hold') { best.head = j; best.headEarly = delta < 0; }
+    else this.settle(best, j, delta < 0, Math.abs(delta));
+  }
+
+  private spawn(t: number) {
+    while (this.nextIdx < this.notes.length) {
+      const n = this.notes[this.nextIdx];
+      if (n.time - this.approach > t) break;
+      const a: ActiveNote = { n, judged: false };
+      if (n.kind === 'slide' && n.slideSegs?.length) a.trackIdx = 0;
+      if (n.kind === 'hold' || n.kind === 'touch-hold') a.held = 0;
+      this.active.push(a);
+      this.nextIdx++;
+    }
+  }
+
+  /**
+   * The trace sequence, derived on demand rather than at spawn: the panel geometry is only known
+   * once the canvas has a size, and a resize changes it. Cached per note until the radius moves.
+   */
+  private seqFor(a: ActiveNote): Area[] {
+    const L = this.layout;
+    if (L.radius <= 0) return [];
+    if (a.seqRadius !== L.radius) {
+      a.seq = this.trackSequence(a.n, L);
+      a.seqRadius = L.radius;
+    }
+    return a.seq ?? [];
+  }
+
+  /** The sensors a slide has to be traced through, sampled off its own geometry. */
+  private trackSequence(n: Playable, L: Layout): Area[] {
+    const segs = isWifi(n.slideSegs![0]) ? [wifiRays(n.slideSegs![0])[1]] : n.slideSegs!;
+    const pts: { x: number; y: number }[] = [];
+    /* dense enough that a pad clipped by the path is not stepped over */
+    for (let i = 0; i <= 160; i++) pts.push(pointAlongPath(i / 160, segs, L));
+    return areaSequence(pts, L);
+  }
+
+  private trace(area: Area, t: number) {
+    for (const a of this.active) {
+      const n = a.n;
+      if (a.judged || n.kind !== 'slide') continue;
+      if (t < n.time - WIN.miss) continue;
+      const seq = this.seqFor(a);
+      if (!seq.length) continue;
+      const idx = a.trackIdx ?? 0;
+      const limit = Math.min(seq.length, idx + TRACE_LOOKAHEAD);
+      for (let i = idx; i < limit; i++) if (seq[i] === area) { a.trackIdx = i + 1; break; }
+      if ((a.trackIdx ?? 0) >= seq.length) this.settleTrack(a, t);
+    }
+  }
+
+  private updateHolds(t: number, dt: number) {
+    const input = this.options.input;
+    for (const a of this.active) {
+      const n = a.n;
+      if (a.judged || (n.kind !== 'hold' && n.kind !== 'touch-hold')) continue;
+      const dur = n.duration ?? 0;
+      const holding = n.kind === 'hold'
+        ? input.isHeld(n.button)
+        : !!n.area && input.isAreaHeld(n.area);
+      const inBody = !!a.head && holding && t >= n.time && t <= n.time + dur;
+      if (inBody) { a.held = (a.held ?? 0) + dt; this.hooks.onHeldChange?.(n, true); }
+      else this.hooks.onHeldChange?.(n, false);
+      if (t >= n.time + dur) { this.hooks.onHeldChange?.(n, false); this.settleHold(a, dur); }
+    }
+  }
+
+  /**
+   * The arcade grades a hold on its head *and* its release; this approximates that with the share of
+   * the body actually held, which needs no release event and behaves the same in practice.
+   */
+  private settleHold(a: ActiveNote, dur: number) {
+    const head = a.head ?? 'miss';
+    if (head === 'miss') { this.settle(a, 'miss', false, 0); return; }
+    const ratio = dur > 0 ? Math.min(1, (a.held ?? 0) / dur) : 1;
+    const steps = ratio >= 0.95 ? 0 : ratio >= 0.67 ? 1 : ratio >= 0.33 ? 2 : 3;
+    this.settle(a, downgrade(head, steps), !!a.headEarly, 0);
+  }
+
+  /**
+   * A trace that has covered every sensor is a complete trace: only arriving early is free, so the
+   * grade comes from how late the tail is. Tracing cannot overshoot the end, which is why arriving
+   * before it is not penalised the way an early tap is.
+   */
+  private settleTrack(a: ActiveNote, t: number) {
+    const n = a.n;
+    const end = n.time + (n.slideDelay ?? 0) + (n.slideDur ?? 0);
+    const d = Math.max(0, t - end);
+    this.hooks.onSound?.('slide');
+    this.settle(a, grade(d, SLIDE_WIN), t < end, d);
+  }
+
+  private checkMiss(t: number) {
+    for (const a of this.active) {
+      if (a.judged) continue;
+      const n = a.n;
+      switch (n.kind) {
+        case 'tap':
+        case 'slide-head':
+          if (t > n.time + WIN.miss) this.settle(a, 'miss', false, WIN.miss);
+          break;
+        case 'touch':
+          if (t > n.time + WIN_TOUCH.miss) this.settle(a, 'miss', false, 0);
+          break;
+        case 'hold':
+        case 'touch-hold':
+          /* the head is lost, but the note only settles when its tail arrives */
+          if (!a.head && t > n.time + WIN.miss) a.head = 'miss';
+          break;
+        case 'slide':
+          if (t > n.time + (n.slideDelay ?? 0) + (n.slideDur ?? 0) + SLIDE_WIN.miss) {
+            this.settle(a, 'miss', false, 0);
+          }
+          break;
+      }
+    }
+    this.active = this.active.filter((a) => !a.judged);
+  }
+
+  private settle(a: ActiveNote, j: Judgment, early: boolean, absD: number) {
+    a.judged = true;
+    a.judgment = j;
+    const n = a.n;
+
+    /* the star head is the one thing that keeps running after its own judgment */
+    this.hooks.onConsume?.(n, n.kind === 'slide-head' && j !== 'miss');
+
+    this.counts[j]++;
+    const w = n.isBreak ? NW.break : weightOf(n);
+    this.ach += (PT[j] ?? 0) * w * this.basePt;
+    if (n.isBreak) this.brkEx += breakExtra(j, absD);
+    this.dxSc += DX[j];
+    if (j === 'miss') this.combo = 0;
+    else { this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); }
+    this.hooks.onCombo?.(this.combo);
+    this.hooks.onJudgment?.(n, j, early, absD);
+  }
+}
+
+function weightOf(n: Playable): number {
+  return NW[n.kind] ?? 1;
+}
+
+function soundFor(n: Playable): HitSound {
+  if (n.isBreak) return 'break';
+  if (n.kind === 'hold') return 'hold';
+  if (n.kind === 'touch' || n.kind === 'touch-hold') return 'touch';
+  return 'tap';
+}
+
+/** Grade weights re-exported for the UI's achievement readout. */
+export { PT, DX };

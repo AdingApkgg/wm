@@ -1,0 +1,20 @@
+{
+  "name": "@wmai/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@wmai/audio": "workspace:*",
+    "@wmai/chart-engine": "workspace:*",
+    "@wmai/gameplay": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "^7.1.7",
+    "@types/node": "^22.10.0"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@wmai/chart-engine",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./*": "./*"
+  },
+  "dependencies": {
+    "ts-pattern": "^5.9.0"
+  }
+}

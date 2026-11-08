@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": [
+    "**/*.ts"
+  ],
+  "exclude": [
+    "dist-types"
+  ],
+  "compilerOptions": {
+    "verbatimModuleSyntax": false,
+    "outDir": "dist-types",
+    "rootDir": "."
+  }
+}

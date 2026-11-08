@@ -1,0 +1,137 @@
+/**
+ * The HUD is plain DOM over the engine's canvas: crisp text at any DPR, real fonts, and no
+ * second renderer to keep in sync.
+ */
+import type { Judgment } from '@wmai/gameplay';
+
+const CSS = `
+.wmai-root { position:fixed; inset:0; display:grid; place-items:center; background:#07070f;
+  font-family:"SF Pro Display","Helvetica Neue",system-ui,"PingFang SC",sans-serif; color:#eef; }
+.wmai-field { position:relative; width:min(100vw,100vh); height:min(100vw,100vh); }
+.wmai-field canvas { width:100%; height:100%; display:block; touch-action:none; }
+.wmai-bg { position:absolute; inset:0; background-size:cover; background-position:center;
+  opacity:.18; filter:blur(2px); pointer-events:none; }
+.wmai-hud { position:absolute; inset:0; pointer-events:none; }
+.wmai-combo { position:absolute; left:50%; top:37%; transform:translate(-50%,-50%);
+  font-size:clamp(28px,7cqw,64px); font-weight:800; letter-spacing:.04em; text-shadow:0 2px 12px #000a;
+  opacity:0; transition:opacity .12s; }
+.wmai-combo.on { opacity:.95; }
+.wmai-score { position:absolute; right:2%; top:2%; font-size:clamp(16px,3.4cqw,30px); font-weight:700;
+  font-variant-numeric:tabular-nums; text-shadow:0 2px 8px #000a; }
+.wmai-status { position:absolute; left:2%; top:2%; font-size:clamp(10px,1.8cqw,14px); color:#8aa; }
+.wmai-judge { position:absolute; transform:translate(-50%,-50%); font-size:clamp(11px,2cqw,17px);
+  font-weight:800; letter-spacing:.05em; text-shadow:0 1px 6px #000c; opacity:0; }
+.wmai-judge.play { animation:rdxpop .5s ease-out forwards; }
+@keyframes rdxpop { 0%{opacity:1; transform:translate(-50%,-50%) scale(.8)}
+  25%{transform:translate(-50%,-58%) scale(1.06)} 100%{opacity:0; transform:translate(-50%,-72%) scale(1)} }
+.wmai-panel { position:absolute; inset:0; display:grid; place-items:center; pointer-events:auto; }
+.wmai-card { background:#0d0d1acc; backdrop-filter:blur(14px); border:1px solid #ffffff1a;
+  border-radius:18px; padding:clamp(14px,3cqw,30px) clamp(18px,4cqw,44px); text-align:center;
+  box-shadow:0 24px 60px #000a; max-width:86%; }
+.wmai-card h1 { font-size:clamp(17px,3.4cqw,30px); font-weight:800; margin-bottom:.15em; }
+.wmai-card h2 { font-size:clamp(12px,2cqw,17px); font-weight:500; color:#9ab; margin-bottom:1em; }
+.wmai-card .row { font-size:clamp(11px,1.9cqw,16px); line-height:1.85; color:#cde; }
+.wmai-card .key { color:#6cf; font-weight:700; }
+.wmai-card .big { font-size:clamp(26px,6cqw,54px); font-weight:800; font-variant-numeric:tabular-nums;
+  margin:.15em 0; letter-spacing:.01em; }
+.wmai-card .hint { margin-top:1em; font-size:clamp(10px,1.7cqw,14px); color:#78a; }
+.wmai-search { width:100%; margin:.2em 0 .1em; padding:.5em .8em; border-radius:10px;
+  border:1px solid #ffffff22; background:#ffffff0d; color:#eef; outline:none;
+  font:inherit; font-size:clamp(11px,2cqw,16px); }
+.wmai-search:focus { border-color:#6cf8; background:#ffffff14; }
+.wmai-attr { margin-top:.7em; font-size:clamp(9px,1.5cqw,12px); color:#5a7; }
+.wmai-attr a { color:#6cf; }
+.wmai-list { max-height:46cqw; overflow-y:auto; margin:.5em -.4em; text-align:left;
+  scrollbar-width:thin; scrollbar-color:#ffffff33 transparent; }
+.wmai-row { display:flex; gap:.7em; align-items:baseline; padding:.4em .7em; border-radius:10px;
+  cursor:pointer; font-size:clamp(10px,1.8cqw,15px); }
+.wmai-row:hover { background:#ffffff0d; }
+.wmai-row.sel { background:#2f6fd033; outline:1px solid #6cf5; }
+.wmai-row .cv { width:2.3em; height:2.3em; border-radius:6px; object-fit:cover; flex:none;
+  background:#ffffff10; align-self:center; }
+.wmai-row .cv.ph { display:inline-block; }
+.wmai-row .t { flex:1; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wmai-row .a { color:#89a; font-size:.85em; }
+.wmai-row .lv { color:#9cf; font-variant-numeric:tabular-nums; }
+.wmai-row .sc { color:#ffd76a; font-variant-numeric:tabular-nums; min-width:5.2em; text-align:right; }
+.wmai-empty { color:#78a; padding:.8em 0; }
+.wmai-card table { margin:.6em auto 0; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.wmai-card td { padding:.12em .7em; font-size:clamp(10px,1.8cqw,15px); }
+.wmai-card td:first-child { color:#89a; text-align:right; }
+.wmai-card td:last-child { text-align:left; font-weight:700; }
+`;
+
+export const JUDGE_COLOR: Record<Judgment, string> = {
+  critical: '#ffe14d', perfect: '#ffab3d', great: '#ff5f96', good: '#4fb6ff', miss: '#7b8290',
+};
+
+export class Hud {
+  readonly field: HTMLDivElement;
+  private layer: HTMLDivElement;
+  private bg: HTMLDivElement;
+  private combo: HTMLDivElement;
+  private score: HTMLDivElement;
+  private status: HTMLDivElement;
+  private panel: HTMLDivElement | null = null;
+  private judges: HTMLDivElement[] = [];
+  private judgeAt = 0;
+
+  constructor(host: HTMLElement) {
+    const style = document.createElement('style');
+    style.textContent = CSS;
+    document.head.appendChild(style);
+
+    host.classList.add('wmai-root');
+    this.field = div('wmai-field', host);
+    /* container queries let the HUD scale with the playfield, not the viewport */
+    this.field.style.containerType = 'inline-size';
+    this.bg = div('wmai-bg', this.field);
+    this.layer = div('wmai-hud', this.field);
+    this.combo = div('wmai-combo', this.layer);
+    this.score = div('wmai-score', this.layer);
+    this.status = div('wmai-status', this.layer);
+    for (let i = 0; i < 10; i++) this.judges.push(div('wmai-judge', this.layer));
+  }
+
+  setBackground(url: string | null) {
+    this.bg.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
+  }
+
+  setCombo(n: number) {
+    this.combo.textContent = n > 1 ? String(n) : '';
+    this.combo.classList.toggle('on', n > 1);
+  }
+
+  setScore(text: string) { this.score.textContent = text; }
+  setStatus(text: string) { this.status.textContent = text; }
+
+  /** A judgment label at a point on the field, in field-relative pixels. */
+  flashJudgment(text: string, judgment: Judgment, x: number, y: number) {
+    const el = this.judges[this.judgeAt++ % this.judges.length];
+    el.classList.remove('play');
+    void el.offsetWidth;            // restart the animation
+    el.textContent = text;
+    el.style.color = JUDGE_COLOR[judgment];
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.classList.add('play');
+  }
+
+  /** Centre card; pass null to clear it. Returns the card so callers can wire up rows. */
+  showCard(html: string | null): HTMLDivElement | null {
+    if (this.panel) { this.panel.remove(); this.panel = null; }
+    if (html === null) return null;
+    this.panel = div('wmai-panel', this.layer);
+    const card = div('wmai-card', this.panel);
+    card.innerHTML = html;
+    card.querySelector('.wmai-row.sel')?.scrollIntoView({ block: 'nearest' });
+    return card;
+  }
+}
+
+function div(cls: string, parent: HTMLElement): HTMLDivElement {
+  const el = document.createElement('div');
+  el.className = cls;
+  parent.appendChild(el);
+  return el;
+}

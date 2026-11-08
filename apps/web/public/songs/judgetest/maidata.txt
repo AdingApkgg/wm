@@ -1,0 +1,18 @@
+&title=Judge Test
+&artist=rdx test chart
+&wholebpm=60
+&first=0
+&lv_5=1
+&des_5=rdx
+&inote_5=
+(60){2}
+1,2,3,4,
+1h[2:1],,
+5h[1:1],,,
+A1,B3,C,E7,
+Ch[2:1],,
+1-5[2:1],,
+1^4[2:1],,
+1b,2x,3bx,4,
+1/5,2/6,
+E
