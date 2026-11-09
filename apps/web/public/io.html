@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>wmai 手台 IO 诊断</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0b0b14; color:#dde; font:14px/1.5 "SF Mono",ui-monospace,Menlo,monospace; padding:18px 22px; }
+  h1 { font-size:16px; font-weight:700; margin-bottom:2px; }
+  h2 { font-size:13px; font-weight:700; color:#8ac; margin:22px 0 8px; letter-spacing:.04em; }
+  .sub { color:#7a8; font-size:12px; margin-bottom:14px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  button { background:#1c2540; color:#cfe; border:1px solid #3a4a70; border-radius:7px;
+           padding:6px 13px; font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { background:#26325a; }
+  button:disabled { opacity:.4; cursor:default; }
+  select, input { background:#141a2c; color:#cfe; border-radius:6px; padding:5px 8px; font:inherit; }
+  select, input { border-color:#2c3550; }
+  label { color:#8a9; font-size:12px; }
+  .panel { background:#10121e; border:1px solid #222a44; border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+  .grid { display:grid; grid-template-columns:repeat(9,1fr); gap:4px; max-width:560px; }
+  .cell { text-align:center; padding:5px 0; border-radius:5px; background:#161c30; color:#5a6a85;
+          font-size:11px; border:1px solid transparent; }
+  .cell.on { background:#2f7d4f; color:#eaffef; border-color:#4dd08a; }
+  .cell.hdr { background:none; color:#7a8; font-weight:700; }
+  pre { background:#0d1020; border:1px solid #1e2540; border-radius:7px; padding:9px 11px;
+        font-size:12px; line-height:1.6; overflow:auto; max-height:230px; white-space:pre; }
+  table { border-collapse:collapse; font-size:12px; }
+  td { padding:1px 12px 1px 0; }
+  td:first-child { color:#8a9; }
+  .bar { display:inline-block; height:9px; background:#4a86e8; border-radius:2px; vertical-align:middle; }
+  .warn { color:#f9c74f; }
+  .err { color:#f2777a; }
+  .ok { color:#7ddb9a; }
+  .hint { color:#667; font-size:12px; margin-top:6px; }
+  .diff { color:#f9c74f; font-weight:700; }
+</style>
+</head>
+<body>
+<h1>wmai 手台 IO 诊断</h1>
+<div class="sub">内屏走串口（Web Serial），外键走 HID（WebHID）。这个页面不碰游戏代码，只用来确认协议、波特率和抖动。<a href="/" style="color:#6cf">← 回到游戏</a></div>
+<div class="panel" id="diag" style="margin-bottom:16px"></div>
+
+<h2>内屏 · 串口</h2>
+<div class="panel">
+  <div class="row">
+    <button id="s-connect">连接串口</button>
+    <button id="s-stop" disabled>断开</button>
+    <label>波特率</label>
+    <select id="s-baud">
+      <option>9600</option><option>19200</option><option>38400</option>
+      <option>57600</option><option selected>115200</option><option>230400</option>
+    </select>
+    <label><input type="checkbox" id="s-handshake" checked> 发送 {RSET}{HALT}…{STAT} 握手</label>
+    <button id="s-selftest">自检（无需硬件）</button>
+    <span id="s-state" class="hint">未连接</span>
+  </div>
+  <div class="grid" id="s-grid"></div>
+  <div class="hint">顺序按 MajdataPlay 的索引假设：0=A1 … 依次 A1-8 / B1-8 / C1 / C2 / D1-8 / E1-8。摸一下就能验证对不对。</div>
+</div>
+<div class="panel">
+  <table>
+    <tr><td>有效帧</td><td id="s-frames">0</td><td>帧率</td><td id="s-rate">–</td></tr>
+    <tr><td>丢弃字节</td><td id="s-junk">0</td><td>（对不上 9 字节帧格式的字节，居高不下就是波特率错了）</td></tr>
+    <tr><td>间隔 中位/p95/最大</td><td colspan="3" id="s-jit">–</td></tr>
+  </table>
+  <div id="s-hist" style="margin-top:8px"></div>
+  <div class="hint">抖动目标 &lt; 5ms。若 p95 明显偏大，多半是 USB 转串口芯片的 latency timer（CH340/FTDI 默认 16ms），需要在驱动里调到 1–2ms。</div>
+</div>
+<div class="panel"><div class="hint" style="margin:0 0 6px">最近 8 帧原始字节</div><pre id="s-raw">（等待数据）</pre></div>
+
+<h2>外键 · HID</h2>
+<div class="panel">
+  <div class="row">
+    <button id="h-connect">选择 HID 设备</button>
+    <button id="h-stop" disabled>断开</button>
+    <span id="h-state" class="hint">未连接</span>
+  </div>
+  <div class="hint">按住一个键再松开，下面会把<span class="diff">变化的字节</span>标黄——这是反推未知手台按键布局最快的办法。<br>
+  注意：以键盘身份枚举的设备会被浏览器拒绝暴露（安全限制），那种直接用 keydown 就行。</div>
+</div>
+<div class="panel">
+  <table>
+    <tr><td>report 数</td><td id="h-count">0</td><td>频率</td><td id="h-rate">–</td></tr>
+    <tr><td>间隔 中位/p95/最大</td><td colspan="3" id="h-jit">–</td></tr>
+  </table>
+  <pre id="h-raw" style="margin-top:8px">（等待数据）</pre>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+
+/* ── environment ──────────────────────────────────────────────────
+   Both APIs are secure-context only. Chrome counts localhost/127.0.0.1 as secure but a plain-http
+   LAN address is not, and the APIs simply vanish — which looks exactly like "browser unsupported".
+   Say which it actually is.                                                                      */
+const SECURE = window.isSecureContext;
+const HAS_SERIAL = 'serial' in navigator;
+const HAS_HID = 'hid' in navigator;
+const REASON = SECURE
+  ? '浏览器不支持（Safari 无；Firefox 串口需 151+，HID 全无）'
+  : '当前不是安全上下文，API 被隐藏';
+{
+  const ok = (v) => (v ? '<span class="ok">可用</span>' : '<span class="err">不可用</span>');
+  $('diag').innerHTML = `
+    <table>
+      <tr><td>地址</td><td>${location.origin}</td></tr>
+      <tr><td>安全上下文</td><td>${SECURE ? '<span class="ok">是</span>'
+        : '<span class="err">否</span> — 只有 https:// 或 localhost / 127.0.0.1 才算'}</td></tr>
+      <tr><td>Web Serial</td><td>${ok(HAS_SERIAL)}</td></tr>
+      <tr><td>WebHID</td><td>${ok(HAS_HID)}</td></tr>
+    </table>` + (SECURE ? '' : `
+    <div class="hint" style="margin-top:8px">通过局域网 IP 打开时两个 API 都会消失。三选一：<br>
+      ① 把 dev server 跑在这台机器上，用 <b>http://localhost:3000</b><br>
+      ② Chrome 里 <b>chrome://flags/#unsafely-treat-insecure-origin-as-secure</b> 填
+         <b>${location.origin}</b> 并设为 Enabled，重启浏览器<br>
+      ③ SSH 端口转发，把远端 3000 映射成本机 localhost:3000
+    </div>`);
+}
+const hex = (b) => [...b].map((v) => v.toString(16).padStart(2, '0')).join(' ');
+
+/* ── shared stats ─────────────────────────────────────────────── */
+function stats() {
+  return { n: 0, last: 0, gaps: [], t0: 0 };
+}
+function mark(s, t) {
+  if (s.last) { s.gaps.push(t - s.last); if (s.gaps.length > 600) s.gaps.shift(); }
+  else s.t0 = t;
+  s.last = t;
+  s.n++;
+}
+function quant(gaps) {
+  if (gaps.length < 5) return null;
+  const g = [...gaps].sort((a, b) => a - b);
+  return { med: g[g.length >> 1], p95: g[Math.floor(g.length * 0.95)], max: g[g.length - 1] };
+}
+function histogram(gaps) {
+  if (!gaps.length) return '';
+  const buckets = new Array(12).fill(0);
+  for (const g of gaps) buckets[Math.min(11, Math.floor(g))]++;
+  const peak = Math.max(...buckets);
+  return buckets.map((c, i) => {
+    const label = i === 11 ? '11+' : `${i}–${i + 1}`;
+    const w = peak ? Math.round((c / peak) * 260) : 0;
+    return `<div style="font-size:11px;color:#8a9">${label.padStart(4)}ms <span class="bar" style="width:${w}px"></span> ${c}</div>`;
+  }).join('');
+}
+
+/* ── sensor grid ──────────────────────────────────────────────── */
+const NAMES = [];
+for (let i = 1; i <= 8; i++) NAMES.push('A' + i);
+for (let i = 1; i <= 8; i++) NAMES.push('B' + i);
+NAMES.push('C1', 'C2');
+for (let i = 1; i <= 8; i++) NAMES.push('D' + i);
+for (let i = 1; i <= 8; i++) NAMES.push('E' + i);
+NAMES.push('—');                       // 35th slot, unused by the panel
+
+const cells = [];
+{
+  const grid = $('s-grid');
+  NAMES.forEach((name) => {
+    const el = document.createElement('div');
+    el.className = 'cell';
+    el.textContent = name;
+    grid.appendChild(el);
+    cells.push(el);
+  });
+}
+
+/* ── serial ───────────────────────────────────────────────────── */
+let port = null, reader = null, keepReading = false;
+const sStat = stats();
+let junk = 0;
+const rawLog = [];
+
+if (!HAS_SERIAL) {
+  $('s-state').innerHTML = `<span class="err">Web Serial 不可用：${REASON}</span>`;
+  $('s-connect').disabled = true;
+}
+
+$('s-connect').onclick = async () => {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({
+      baudRate: +$('s-baud').value,
+      dataBits: 8, stopBits: 1, parity: 'none',      // the panel's framing
+    });
+  } catch (e) {
+    $('s-state').innerHTML = `<span class="err">打开失败：${e.message}</span>`;
+    return;
+  }
+  $('s-state').innerHTML = '<span class="ok">已连接</span>';
+  $('s-connect').disabled = true;
+  $('s-stop').disabled = false;
+
+  if ($('s-handshake').checked) await handshake();
+  keepReading = true;
+  readLoop();
+};
+
+/** {RSET} → {HALT} → per-sensor sensitivity → {STAT}, the sequence the panel expects. */
+async function handshake() {
+  const w = port.writable.getWriter();
+  const enc = new TextEncoder();
+  const send = async (s) => { await w.write(enc.encode(s)); await new Promise((r) => setTimeout(r, 12)); };
+  try {
+    await send('{RSET}');
+    await send('{HALT}');
+    /* sensor letters run 0x41..0x62 — 34 of them, one per pad */
+    for (let c = 0x41; c <= 0x62; c++) await send(`{1${String.fromCharCode(c)}r2}`);
+    await send('{STAT}');
+  } catch (e) {
+    $('s-state').innerHTML = `<span class="warn">握手写入失败：${e.message}（继续监听裸数据）</span>`;
+  } finally {
+    w.releaseLock();
+  }
+}
+
+const buf = [];
+/** Buffer, resync on '(' with ')' nine bytes later, decode. Shared by the reader and the self-test. */
+function feed(bytes, now) {
+  for (const b of bytes) buf.push(b);
+  while (buf.length >= 9) {
+    if (buf[0] !== 0x28) { buf.shift(); junk++; continue; }
+    if (buf[8] !== 0x29) { buf.shift(); junk++; continue; }
+    decode(buf.splice(0, 9), now);
+  }
+  if (buf.length > 4096) { buf.length = 0; junk += 4096; }   // never grow without bound
+  render();
+}
+window.__feed = feed;   // dev page: lets the self-test drive the parser
+
+async function readLoop() {
+  reader = port.readable.getReader();
+  try {
+    while (keepReading) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      feed(value, performance.now());
+    }
+  } catch (e) {
+    $('s-state').innerHTML = `<span class="err">读取中断：${e.message}</span>`;
+  }
+}
+
+function decode(frame, t) {
+  mark(sStat, t);
+  /* 7 body bytes × 5 bits (LSB first) = 35 sensor flags */
+  const on = [];
+  for (let i = 0; i < 7; i++) {
+    const b = frame[1 + i];
+    for (let j = 0; j < 5; j++) on.push((b & (1 << j)) !== 0);
+  }
+  on.forEach((v, i) => cells[i] && cells[i].classList.toggle('on', v));
+  rawLog.unshift(`${t.toFixed(1).padStart(9)}  ${hex(frame)}  ${on.map((v) => (v ? '1' : '·')).join('')}`);
+  if (rawLog.length > 8) rawLog.pop();
+}
+
+let painted = 0;
+function render() {
+  const now = performance.now();
+  if (now - painted < 100) return;          // the grid updates faster than eyes do
+  painted = now;
+  $('s-frames').textContent = sStat.n;
+  $('s-junk').textContent = junk;
+  const secs = (sStat.last - sStat.t0) / 1000;
+  $('s-rate').textContent = secs > 0.5 ? `${(sStat.n / secs).toFixed(0)} Hz` : '–';
+  const q = quant(sStat.gaps);
+  $('s-jit').textContent = q ? `${q.med.toFixed(1)} / ${q.p95.toFixed(1)} / ${q.max.toFixed(1)} ms` : '–';
+  $('s-hist').innerHTML = histogram(sStat.gaps);
+  $('s-raw').textContent = rawLog.join('\n') || '（等待数据）';
+}
+
+/** Walks a known pattern through feed() so the grid mapping can be checked without a panel. */
+$('s-selftest').onclick = () => {
+  let i = 0;
+  const step = () => {
+    const on = new Array(35).fill(false);
+    on[i % 34] = true;                       // one sensor at a time, A1 → E8
+    const body = new Uint8Array(7);
+    on.forEach((v, k) => { if (v) body[Math.floor(k / 5)] |= 1 << (k % 5); });
+    feed([0x28, ...body, 0x29], performance.now());
+    if (++i < 34) setTimeout(step, 90);
+    else $('s-state').innerHTML = '<span class="ok">自检完成：格子应从 A1 依次点亮到 E8</span>';
+  };
+  $('s-state').textContent = '自检中…';
+  step();
+};
+
+$('s-stop').onclick = async () => {
+  keepReading = false;
+  try { await reader?.cancel(); reader?.releaseLock(); } catch { /* already gone */ }
+  try { await port?.close(); } catch { /* already gone */ }
+  $('s-state').textContent = '已断开';
+  $('s-connect').disabled = false;
+  $('s-stop').disabled = true;
+};
+
+/* ── HID ──────────────────────────────────────────────────────── */
+let device = null, prev = null;
+const hStat = stats();
+
+if (!HAS_HID) {
+  $('h-state').innerHTML = `<span class="err">WebHID 不可用：${REASON}</span>`;
+  $('h-connect').disabled = true;
+}
+
+$('h-connect').onclick = async () => {
+  let picked;
+  try {
+    [picked] = await navigator.hid.requestDevice({ filters: [] });
+  } catch (e) {
+    $('h-state').innerHTML = `<span class="err">${e.message}</span>`;
+    return;
+  }
+  if (!picked) return;
+  device = picked;
+  if (!device.opened) await device.open();
+  const usages = device.collections
+    .map((c) => `usagePage 0x${c.usagePage.toString(16)} usage 0x${c.usage.toString(16)}`)
+    .join(' · ');
+  $('h-state').innerHTML = `<span class="ok">${device.productName || '未命名'}</span>
+    <span class="hint">VID 0x${device.vendorId.toString(16).padStart(4, '0')}
+    PID 0x${device.productId.toString(16).padStart(4, '0')} · ${usages}</span>`;
+  $('h-connect').disabled = true;
+  $('h-stop').disabled = false;
+  device.addEventListener('inputreport', onReport);
+};
+
+function onReport(e) {
+  const now = performance.now();
+  mark(hStat, now);
+  const bytes = new Uint8Array(e.data.buffer);
+  /* highlight the bytes that moved since the last report — that is the button you just pressed */
+  const parts = [...bytes].map((v, i) => {
+    const s = v.toString(16).padStart(2, '0');
+    return prev && prev[i] !== v ? `<span class="diff">${s}</span>` : s;
+  });
+  prev = bytes;
+  const q = quant(hStat.gaps);
+  const secs = (hStat.last - hStat.t0) / 1000;
+  $('h-count').textContent = hStat.n;
+  $('h-rate').textContent = secs > 0.5 ? `${(hStat.n / secs).toFixed(0)} Hz` : '–';
+  $('h-jit').textContent = q ? `${q.med.toFixed(1)} / ${q.p95.toFixed(1)} / ${q.max.toFixed(1)} ms` : '–';
+  $('h-raw').innerHTML = `reportId ${e.reportId}  ${parts.join(' ')}`;
+}
+
+$('h-stop').onclick = async () => {
+  device?.removeEventListener('inputreport', onReport);
+  try { await device?.close(); } catch { /* already gone */ }
+  $('h-state').textContent = '已断开';
+  $('h-connect').disabled = false;
+  $('h-stop').disabled = true;
+};
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-import { type Area, areaAt, buttonAt, isOuter } from './areas';
+import { type Area, areaAt, buttonAt, isOuter, padOf } from './areas';
 import type { Layout } from './slide';
 
 const KEY_MAP: Record<string, number> = {
@@ -22,6 +22,10 @@ export class InputManager {
   private pointers = new Map<number, Area | null>();
   private buttonQueue: Press<number>[] = [];
   private areaQueue: Press<Area>[] = [];
+  /** pads a hand console is currently holding, counted so overlapping sources don't release early */
+  private panel = new Map<Area, number>();
+  /** whether a console's `A` sensors also count as the eight buttons (there are none else on it) */
+  panelButtons = true;
   private layout: () => Layout = () => ({ cx: 0, cy: 0, radius: 1 });
 
   init(canvas: HTMLCanvasElement, getLayout: () => Layout) {
@@ -74,6 +78,31 @@ export class InputManager {
     canvas.addEventListener('pointerleave', release);
   }
 
+  /**
+   * A console sensor going down. The console reports whole-panel snapshots at ~100 Hz, so the app
+   * diffs them and calls this only on a transition; `at` is the frame's arrival time.
+   */
+  panelDown(area: Area, at: number) {
+    const pad = padOf(area);
+    const n = (this.panel.get(pad) ?? 0) + 1;
+    this.panel.set(pad, n);
+    if (n > 1) return;
+    this.areaQueue.push({ value: pad, at });
+    if (this.panelButtons && pad[0] === 'A') this.buttonQueue.push({ value: parseInt(pad.slice(1), 10), at });
+  }
+
+  panelUp(area: Area) {
+    const pad = padOf(area);
+    const n = (this.panel.get(pad) ?? 0) - 1;
+    if (n > 0) this.panel.set(pad, n);
+    else this.panel.delete(pad);
+  }
+
+  /** Drop every console hold — called when the cable is pulled so nothing sticks. */
+  panelClear() {
+    this.panel.clear();
+  }
+
   /** Button presses since the last call, each with the time it happened. */
   flushButtons(): Press<number>[] {
     const out = this.buttonQueue;
@@ -89,6 +118,7 @@ export class InputManager {
   }
 
   isHeld(button: number): boolean {
+    if (this.panel.get(`A${button}` as Area)) return true;
     for (const [code, btn] of Object.entries(KEY_MAP)) {
       if (btn === button && this.keys.has(code)) return true;
     }
@@ -101,9 +131,11 @@ export class InputManager {
   }
 
   isAreaHeld(area: Area): boolean {
-    for (const held of this.pointers.values()) if (held === area) return true;
-    if (area[0] === 'A' || area[0] === 'B') {
-      const btn = parseInt(area[1], 10);
+    const pad = padOf(area);
+    if (this.panel.get(pad)) return true;
+    for (const held of this.pointers.values()) if (held && padOf(held) === pad) return true;
+    if (pad[0] === 'A' || pad[0] === 'B') {
+      const btn = parseInt(pad[1], 10);
       for (const [code, b] of Object.entries(KEY_MAP)) {
         if (b === btn && this.keys.has(code)) return true;
       }

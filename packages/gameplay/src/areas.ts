@@ -16,6 +16,14 @@ import type { TouchPosition } from '@wmai/chart-engine/types';
 
 export type Area = TouchPosition;
 
+/**
+ * Charts address the centre as `C1` / `C2`; the screen models the centre as one disc. Both spellings
+ * are the same pad, so every comparison goes through here.
+ */
+export function padOf(area: Area): Area {
+  return area === 'C1' || area === 'C2' ? ('C' as Area) : area;
+}
+
 /* Radii, as fractions of the judge-ring radius. */
 const PANEL = 1 / 0.9;        // screen edge, where A and D stop
 const AR1 = 0.735294, AR2 = 0.676470;

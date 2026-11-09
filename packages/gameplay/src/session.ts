@@ -6,7 +6,7 @@
  * a bare test harness.
  */
 import type { Note as MceNote } from '@wmai/chart-engine/types';
-import { type Area, areaSequence } from './areas';
+import { type Area, areaSequence, padOf } from './areas';
 import type { Playable } from './play';
 import { type Layout, isWifi, pointAlongPath, wifiRays } from './slide';
 import { DX, NW, PT, SLIDE_WIN, WIN, WIN_TOUCH, breakExtra, downgrade, grade } from './scoring';
@@ -154,7 +154,7 @@ export class JudgeSession {
     let bestD = Infinity;
     for (const a of this.active) {
       const n = a.n;
-      if (a.judged || n.area !== area) continue;
+      if (a.judged || !n.area || padOf(n.area) !== padOf(area)) continue;
       if (n.kind !== 'touch' && n.kind !== 'touch-hold') continue;
       if (n.kind === 'touch-hold' && a.head) continue;
       const d = Math.abs(t - n.time);
@@ -212,7 +212,7 @@ export class JudgeSession {
       if (!seq.length) continue;
       const idx = a.trackIdx ?? 0;
       const limit = Math.min(seq.length, idx + TRACE_LOOKAHEAD);
-      for (let i = idx; i < limit; i++) if (seq[i] === area) { a.trackIdx = i + 1; break; }
+      for (let i = idx; i < limit; i++) if (padOf(seq[i]) === padOf(area)) { a.trackIdx = i + 1; break; }
       if ((a.trackIdx ?? 0) >= seq.length) this.settleTrack(a, t);
     }
   }
@@ -225,7 +225,7 @@ export class JudgeSession {
       const dur = n.duration ?? 0;
       const holding = n.kind === 'hold'
         ? input.isHeld(n.button)
-        : !!n.area && input.isAreaHeld(n.area);
+        : !!n.area && input.isAreaHeld(padOf(n.area));
       const inBody = !!a.head && holding && t >= n.time && t <= n.time + dur;
       if (inBody) { a.held = (a.held ?? 0) + dt; this.hooks.onHeldChange?.(n, true); }
       else this.hooks.onHeldChange?.(n, false);

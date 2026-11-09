@@ -5,5 +5,6 @@ export * from './play';
 export * from './chart';
 export * from './areas';
 export * from './slide';
+export * from './panel';
 export * from './session';
 export { InputManager, type Press } from './input';

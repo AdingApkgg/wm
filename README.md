@@ -45,3 +45,26 @@ Controls: <kbd>Q W E</kbd> / <kbd>A D</kbd> / <kbd>Z X C</kbd> for the eight but
 - Holds are graded on the ratio of body time actually held.
 - Track audio is decoded when the host allows reading it, otherwise it falls back to a streaming media
   element so a host without CORS headers still plays.
+
+## Hand console (手台)
+
+A cabinet console can drive the inner screen over USB serial. Only browsers with Web Serial support it
+(Chromium desktop, `https://` or `localhost`); the port picker needs a user gesture, so it is bound to
+<kbd>P</kbd> on the ready card rather than to page load. A port granted once is reopened on the next
+visit, and the last state is remembered in `localStorage.wmai_serial`.
+
+The wire format is what the console sends unprompted at ~100 Hz: 9-byte frames `(` + 7 body bytes +
+`)`, body = 35 five-bit flags, least significant bit first. Bit order is the cabinet sensor order —
+`A1`-`A8`, `B1`-`B8`, `C1`, `C2`, `D1`-`D8`, `E1`-`E8`, then one spare flag. A set bit means touched.
+
+- `apps/web/src/serial.ts` opens the port at 115200 8N1, writes the handshake, and diffs consecutive
+  frames into sensor edges, so held sensors stay held across frames.
+- `packages/gameplay/src/panel.ts` is the protocol itself: the slot table, decoding, and a parser that
+  resyncs by delimiter (a `(` only counts once a `)` follows eight bytes later) and counts junk.
+- `C1`/`C2` collapse into the single centre pad (`padOf()`), so both centre halves behave as one.
+- The console's `A` sensors double as the eight buttons, so a tap on the outer ring presses button *n*.
+  B/C/D/E stay pure sensors.
+- Frame arrival time is stamped at parse time, so judging keeps the timestamped-press path: a sensor
+  edge is judged at its frame's arrival instant, not at the next render tick.
+- `apps/web/public/io.html` is a standalone capture page (rate, inter-frame gaps, per-sensor histogram)
+  for checking baud rate and jitter before blaming the game.

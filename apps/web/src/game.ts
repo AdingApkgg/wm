@@ -40,6 +40,7 @@ import {
   searchCatalog,
 } from './sources/catalog';
 import { makeThumb } from './sources/thumb';
+import { diagnostics as serialDiagnostics, serial } from './serial';
 import { type ScoreRecord, library, packageId } from './storage';
 
 /* ── Speed: the engine's own 3-9 hi-speed scale ── */
@@ -104,6 +105,7 @@ export class Game {
   private speed = SP_DEF;
   private offset = 0;
   private calib: { clicks: number[]; next: number; taps: number[] } | null = null;
+  private serialWanted = false;
   private endTimer = 0;
   private lastFrame = 0;
 
@@ -120,6 +122,7 @@ export class Game {
 
     this.loadPrefs();
     this.input.init(this.canvas, () => this.layout());
+    this.initSerial();
     await this.audio.init();
     const ctx = this.audio.context;
     if (ctx && this.audio.output) await this.sfx.init(ctx, this.audio.output);
@@ -145,6 +148,42 @@ export class Game {
     requestAnimationFrame(loop);
   }
 
+  /* ──────── hand console ──────── */
+
+  /**
+   * A console only ever reports the inner screen, so its `A` sensors have to stand in for the eight
+   * buttons as well — otherwise nothing on the outer ring can be hit.
+   */
+  private initSerial() {
+    serial.onSensor = (area, down, at) => {
+      if (down) this.input.panelDown(area, at);
+      else this.input.panelUp(area);
+    };
+    serial.onChange = () => this.showCard();
+    /* a port granted in an earlier session reattaches without the picker popping up */
+    if (this.serialWanted) void serial.connectKnown().catch(() => {});
+  }
+
+  private get panelNote(): string {
+    if (serial.status === 'on') return `已连接 · ${serial.rateHz} Hz`;
+    if (serial.status === 'connecting') return '连接中';
+    if (serial.status === 'error') return serial.lastError || '连接失败';
+    return '未连接';
+  }
+
+  private async toggleSerial() {
+    if (serial.status === 'on') {
+      await serial.disconnect();
+      this.input.panelClear();
+      this.save('wmai_serial', 0);
+      return;
+    }
+    const ok = await serial.connect();
+    if (!ok) this.input.panelClear();
+    this.save('wmai_serial', ok ? 1 : 0);
+    if (!ok && serial.status === 'error') this.hud.setStatus(serial.lastError);
+  }
+
   private resize() {
     this.renderer.resize();
     this.renderer.setHiSpeed(this.speed);
@@ -161,6 +200,13 @@ export class Game {
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'KeyO') { this.filePicker.click(); return; }
+      if (e.code === 'KeyP') { void this.toggleSerial(); return; }
+      if (e.code === 'KeyB' && this.state === 'ready') {
+        this.input.panelButtons = !this.input.panelButtons;
+        this.save('wmai_panelkeys', this.input.panelButtons ? 1 : 0);
+        this.showCard();
+        return;
+      }
       if (this.state === 'calibrate') {
         if (e.code === 'Enter') this.applyCalibration();
         else if (e.code === 'Escape') this.endCalibration();
@@ -227,6 +273,8 @@ export class Game {
       if (v >= SP_MIN && v <= SP_MAX) this.speed = v;
       const o = num('wmai_offset');
       if (Number.isFinite(o)) this.offset = o;
+      this.serialWanted = localStorage.getItem('wmai_serial') === '1';
+      this.input.panelButtons = localStorage.getItem('wmai_panelkeys') !== '0';
     } catch { /* private mode */ }
   }
 
@@ -635,7 +683,7 @@ export class Game {
     this.renderer.renderFrame(chart, timeline.beatFromMs(timing.toMs(t)), 4);
 
     this.hud.setScore(`${judge.achievement().toFixed(2)}%`);
-    this.hud.setStatus(`SPEED ${this.speed.toFixed(1)}   OFFSET ${this.offsetText()}`);
+    this.hud.setStatus(`SPEED ${this.speed.toFixed(1)}   OFFSET ${this.offsetText()}   ${this.panelNote}`);
 
     if (judge.settled) {
       this.endTimer += dt;
@@ -736,6 +784,7 @@ export class Game {
         <div class="row">谱师 ${escapeHtml(d.designer || '—')}　NOTES ${d.notes.length}${
           best ? `　最佳 <b>${best.ach.toFixed(2)}%</b> ${best.clear}` : ''}</div>
         <div class="row">流速 <b>${this.speed.toFixed(1)}</b> <span class="key">←→</span>　偏移 <b>${this.offsetText()}</b> <span class="key">-/=</span>　<span class="key">K</span> 校准</div>
+        <div class="row">手台 <b>${escapeHtml(this.panelNote)}</b> <span class="key">P</span> ${serial.status === 'on' ? '断开' : '连接'}　<span class="key">B</span> A区${this.input.panelButtons ? '当按键' : '仅感应'}</div>
         <div class="hint"><span class="key">Space</span> 开始　·　<span class="key">Esc</span> 选歌　·　游玩中 <span class="key">Esc</span> 暂停</div>`);
       return;
     }
