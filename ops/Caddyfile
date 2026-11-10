@@ -1,0 +1,28 @@
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	root * /srv/current
+	encode zstd gzip
+
+	handle /assets/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Public files and obsolete dev URLs must not fall back to the SPA shell.
+	@static path /songs/* /shots/* /io.html /@vite/* /src/*
+	handle @static {
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# A refresh of /play/<id> or /result/<id> still boots react-router.
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

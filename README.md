@@ -67,6 +67,11 @@ The game stays one long-lived instance — `apps/web/src/routes.tsx` only maps t
 are internal: the URL names the song, not the phase, so refreshing never drops you into a half-judged
 run. `?song=<folder>` and `?adx=<url>` are kept as legacy deep links and rewritten to `/play/...`.
 
+## Production
+
+The public site uses Caddy behind Cloudflare Tunnel, serving a built snapshot rather than Vite's
+dev server. Deployment, cache policy and rollback: [ops/README.md](ops/README.md).
+
 ## Notes
 
 - The engine encodes note times as `audioSec = (note.timingMs - 240000 / bpm) / 1000 + firstMs / 1000`;
