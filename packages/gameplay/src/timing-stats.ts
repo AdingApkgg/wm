@@ -10,7 +10,48 @@ export interface TimingSummary {
   stdDevMs: number | null;
 }
 
+export interface TimingHistogram {
+  minMs: number;
+  maxMs: number;
+  bins: number[];
+  underflow: number;
+  overflow: number;
+  count: number;
+}
+
+export const TIMING_HIST_MIN_MS: number = -150;
+export const TIMING_HIST_MAX_MS: number = 150;
+export const TIMING_HIST_BINS: number = 72;
+
 const KINDS = ['tap', 'hold', 'slide-head', 'slide', 'touch', 'touch-hold'] as const;
+
+interface HistogramAccumulator {
+  bins: number[];
+  underflow: number;
+  overflow: number;
+}
+
+function emptyHistogram(): HistogramAccumulator {
+  return { bins: Array<number>(TIMING_HIST_BINS).fill(0), underflow: 0, overflow: 0 };
+}
+
+/** Called only for in-range samples; both endpoints are included. */
+function binIndex(deltaSec: number): number {
+  let lo = 0;
+  let hi = TIMING_HIST_BINS;
+  while (lo + 1 < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    // Integer-first rational edges avoid cancellation. Allow only conversion-scale
+    // rounding at nonzero edges (whether supplied in seconds or converted from ms).
+    // At zero the tolerance is zero, preserving even negative subnormal offsets.
+    const edgeSec = (TIMING_HIST_MIN_MS * TIMING_HIST_BINS
+      + mid * (TIMING_HIST_MAX_MS - TIMING_HIST_MIN_MS)) / (TIMING_HIST_BINS * 1000);
+    const roundingSlop = Math.abs(edgeSec) * Number.EPSILON * 2;
+    if (deltaSec < edgeSec && edgeSec - deltaSec > roundingSlop) hi = mid;
+    else lo = mid;
+  }
+  return lo;
+}
 
 interface Accumulator {
   count: number;
@@ -40,7 +81,7 @@ function summarize(a: Accumulator): TimingSummary {
 /**
  * Headless sampled timing (including CP), NOT arcade scoring FAST/LATE counts.
  * Negative offsets are early, positive offsets late; both signed zeros are on time.
- * Keeps only six online accumulators, never the run's individual samples.
+ * Keeps six online accumulators and six fixed-size histograms, never individual samples.
  */
 export class TimingStatistics {
   private readonly groups: Record<Kind, Accumulator> = {
@@ -48,8 +89,20 @@ export class TimingStatistics {
     slide: empty(), touch: empty(), 'touch-hold': empty(),
   };
 
+  private readonly histograms: Record<Kind, HistogramAccumulator> = {
+    tap: emptyHistogram(), hold: emptyHistogram(), 'slide-head': emptyHistogram(),
+    slide: emptyHistogram(), touch: emptyHistogram(), 'touch-hold': emptyHistogram(),
+  };
+
   record(kind: Kind, deltaSec: number, judgment: Judgment): void {
     if (judgment === 'miss' || !Number.isFinite(deltaSec)) return;
+    const ms = deltaSec * 1000;
+    if (!Number.isFinite(ms)) return;
+    const histogram = this.histograms[kind];
+    if (ms < TIMING_HIST_MIN_MS) histogram.underflow++;
+    else if (ms > TIMING_HIST_MAX_MS) histogram.overflow++;
+    else histogram.bins[binIndex(deltaSec)]++;
+
     const a = this.groups[kind];
     a.count++;
     if (deltaSec < 0) a.fast++;
@@ -57,7 +110,6 @@ export class TimingStatistics {
     else a.onTime++;
 
     // Welford's update avoids subtracting two large sums of squares.
-    const ms = deltaSec * 1000;
     const delta = ms - a.meanMs;
     a.meanMs += delta / a.count;
     a.m2 += delta * (ms - a.meanMs);
@@ -84,6 +136,28 @@ export class TimingStatistics {
       total.onTime += group.onTime;
     }
     return summarize(total);
+  }
+
+  /**
+   * Fresh snapshot: [-150, +150] ms, 72 left-closed/right-open bins, except the
+   * last bin includes +150. Out-of-range samples count only as under/overflow.
+   * Omitted kinds selects all; [] selects none; duplicates count once.
+   */
+  histogram(kinds: readonly Kind[] = KINDS): TimingHistogram {
+    const total: TimingHistogram = {
+      minMs: TIMING_HIST_MIN_MS,
+      maxMs: TIMING_HIST_MAX_MS,
+      ...emptyHistogram(),
+      count: 0,
+    };
+    for (const kind of new Set(kinds)) {
+      const group = this.histograms[kind];
+      for (let i = 0; i < TIMING_HIST_BINS; i++) total.bins[i] += group.bins[i];
+      total.underflow += group.underflow;
+      total.overflow += group.overflow;
+      total.count += this.groups[kind].count;
+    }
+    return total;
   }
 
   /** Fresh outer object and fresh summaries; callers cannot modify the accumulators. */

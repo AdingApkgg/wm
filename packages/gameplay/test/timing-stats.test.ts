@@ -2,6 +2,173 @@ import { describe, expect, test } from 'bun:test';
 import * as gameplay from '../src';
 import type { Kind } from '../src/play';
 
+/** Expected occupied indices are hand-derived fixtures, not the production binning formula. */
+function expectHistogram(
+  stats: gameplay.TimingStatistics,
+  kinds: readonly Kind[] | undefined,
+  occupied: readonly (readonly [number, number])[],
+  underflow = 0,
+  overflow = 0,
+): gameplay.TimingHistogram {
+  const bins = Array<number>(72).fill(0);
+  for (const [index, count] of occupied) bins[index] = count;
+  const count = bins.reduce((sum, n) => sum + n, underflow + overflow);
+  const histogram = stats.histogram(kinds);
+  expect(histogram).toEqual({ minMs: -150, maxMs: 150, bins, underflow, overflow, count });
+  expect(histogram.bins.reduce((sum, n) => sum + n, histogram.underflow + histogram.overflow))
+    .toBe(histogram.count);
+  expect(histogram.count).toBe(stats.summary(kinds).count);
+  return histogram;
+}
+
+describe('TimingStatistics histogram', () => {
+  test('N=0 returns 72 empty bins and an explicit empty selection ignores recorded samples', () => {
+    const stats = new gameplay.TimingStatistics();
+    expect(stats).toHaveProperty('histogram');
+    expectHistogram(stats, undefined, []);
+    stats.record('tap', 0.010, 'critical');
+    expectHistogram(stats, [], []);
+  });
+
+  test('N=1 retains a signed sample without changing its summary', () => {
+    const stats = new gameplay.TimingStatistics();
+    stats.record('tap', -0.025, 'perfect');
+    // -25 ms is the left edge of bin 30: [-25, -20 5/6).
+    expectHistogram(stats, undefined, [[30, 1]]);
+    expect(stats.summary()).toEqual({
+      count: 1, fast: 1, late: 0, onTime: 0, avgMs: -25, stdDevMs: null,
+    });
+  });
+
+  test('both signed zeros occur only in bin 36, with small negative offsets in bin 35', () => {
+    const stats = new gameplay.TimingStatistics();
+    for (const sec of [0, -0, -1e-12, 1e-12, -Number.MIN_VALUE, Number.MIN_VALUE]) {
+      stats.record('tap', sec, 'critical');
+    }
+    expectHistogram(stats, undefined, [[35, 2], [36, 4]]);
+    expect(stats.summary()).toMatchObject({ count: 6, fast: 2, late: 2, onTime: 2 });
+  });
+
+  test('includes both endpoints but never clamps samples outside the range into edge bins', () => {
+    const stats = new gameplay.TimingStatistics();
+    for (const sec of [-0.150001, -0.150, -0.149999, 0.149999, 0.150, 0.150001]) {
+      stats.record('hold', sec, 'great');
+    }
+    expectHistogram(stats, undefined, [[0, 2], [71, 2]], 1, 1);
+  });
+
+  // Width = 25/6 ms. For example -437.5/3 ms is boundary 1,
+  // -400/3 ms is boundary 4, and +275/6 ms is boundary 47.
+  // Indices below are hand-checked literals, never derived by a binning helper.
+  test.each([
+    [-7 / 48, 1], [-2 / 15, 4], [-5 / 48, 11], [-19 / 240, 17],
+    [-13 / 240, 23], [-1 / 240, 35], [0, 36], [1 / 240, 37],
+    [11 / 240, 47], [5 / 48, 61], [31 / 240, 67], [7 / 48, 71],
+  ])('internal boundary at %s seconds belongs to bin %s, not its left neighbor', (sec, index) => {
+    const stats = new gameplay.TimingStatistics();
+    stats.record('tap', sec - 1e-9, 'critical');
+    stats.record('tap', sec, 'critical');
+    stats.record('tap', sec + 1e-9, 'critical');
+    expectHistogram(stats, undefined, [[index - 1, 1], [index, 2]]);
+  });
+
+  test.each([
+    [-275 / 3, 14], [-475 / 6, 17], [-275 / 6, 25],
+    [325 / 6, 49], [575 / 6, 59], [325 / 3, 62], [775 / 6, 67],
+  ])('a hand-derived %s ms boundary survives conversion to seconds and belongs to bin %s', (ms, index) => {
+    const stats = new gameplay.TimingStatistics();
+    stats.record('tap', (ms - 1e-8) / 1000, 'perfect');
+    stats.record('tap', ms / 1000, 'perfect');
+    stats.record('tap', (ms + 1e-8) / 1000, 'perfect');
+    expectHistogram(stats, undefined, [[index - 1, 1], [index, 2]]);
+  });
+
+  test('all-out-of-range samples still contribute to count, mean and population deviation', () => {
+    const stats = new gameplay.TimingStatistics();
+    stats.record('tap', -0.200, 'good');
+    stats.record('hold', 0.200, 'good');
+    expectHistogram(stats, undefined, [], 1, 1);
+    expect(stats.summary()).toEqual({
+      count: 2, fast: 1, late: 1, onTime: 0, avgMs: 0, stdDevMs: 200,
+    });
+  });
+
+  test('key selection merges tap, hold and slide-head without mixing slide or either touch kind', () => {
+    const stats = new gameplay.TimingStatistics();
+    stats.record('tap', -0.030, 'perfect');
+    stats.record('tap', -0.030, 'perfect');
+    stats.record('tap', -0.030, 'perfect');
+    stats.record('hold', 0.090, 'good');
+    stats.record('slide-head', 0, 'critical');
+    stats.record('slide', -0.900, 'good');
+    stats.record('touch', 0.900, 'good');
+    stats.record('touch-hold', 0.020, 'perfect');
+    const keys = ['tap', 'hold', 'slide-head'] as const;
+    expectHistogram(stats, keys, [[28, 3], [36, 1], [57, 1]]);
+    expectHistogram(stats, ['tap', 'hold', 'tap', 'slide-head', 'hold'], [[28, 3], [36, 1], [57, 1]]);
+    expectHistogram(stats, ['slide'], [], 1, 0);
+    expectHistogram(stats, ['touch'], [], 0, 1);
+    expectHistogram(stats, ['touch-hold'], [[40, 1]]);
+    expectHistogram(stats, undefined, [[28, 3], [36, 1], [40, 1], [57, 1]], 1, 1);
+    expect(stats.summary(keys)).toMatchObject({ count: 5, fast: 3, late: 1, onTime: 1, avgMs: 0 });
+    // -30, -30, -30, 90, 0: population variance = 2160 ms².
+    expect(stats.summary(keys).stdDevMs).toBeCloseTo(46.475800154489, 10);
+    expect(stats.byKind().tap).toEqual({
+      count: 3, fast: 3, late: 0, onTime: 0, avgMs: -30, stdDevMs: 0,
+    });
+  });
+
+  test('every non-MISS judgment is sampled, including critical', () => {
+    const stats = new gameplay.TimingStatistics();
+    for (const judgment of ['critical', 'perfect', 'great', 'good'] as const) {
+      stats.record('tap', 0.010, judgment);
+    }
+    expectHistogram(stats, undefined, [[38, 4]]);
+  });
+
+  test('MISS and offsets non-finite in seconds or after conversion never enter either statistic', () => {
+    const stats = new gameplay.TimingStatistics();
+    for (const sec of [-0.200, -0.010, 0, 0.010, 0.200]) stats.record('tap', sec, 'miss');
+    for (const sec of [NaN, Infinity, -Infinity, Number.MAX_VALUE, -Number.MAX_VALUE]) {
+      stats.record('hold', sec, 'critical');
+    }
+    expectHistogram(stats, undefined, []);
+    expect(stats.summary()).toEqual({
+      count: 0, fast: 0, late: 0, onTime: 0, avgMs: null, stdDevMs: null,
+    });
+    stats.record('hold', 0.020, 'great');
+    expectHistogram(stats, undefined, [[40, 1]]);
+    expect(stats.byKind().hold).toEqual({
+      count: 1, fast: 0, late: 1, onTime: 0, avgMs: 20, stdDevMs: null,
+    });
+  });
+
+  test('returned objects and bins are detached snapshots, safe to mutate or freeze', () => {
+    const stats = new gameplay.TimingStatistics();
+    stats.record('tap', 0.010, 'perfect');
+    const snapshot = expectHistogram(stats, ['tap'], [[38, 1]]);
+    const other = stats.histogram(['tap']);
+    expect(other).not.toBe(snapshot);
+    expect(other.bins).not.toBe(snapshot.bins);
+    snapshot.bins[38] = 999;
+    snapshot.minMs = 999;
+    snapshot.maxMs = 999;
+    snapshot.count = snapshot.underflow = snapshot.overflow = 999;
+    const frozen = expectHistogram(stats, ['tap'], [[38, 1]]);
+    Object.freeze(frozen.bins);
+    Object.freeze(frozen);
+    // Summary aggregation must not accidentally share or modify histogram arrays either.
+    stats.summary();
+    stats.summary(['tap', 'hold']);
+    stats.record('tap', 0.020, 'perfect');
+    expectHistogram(stats, ['tap'], [[38, 1], [40, 1]]);
+    expect(frozen.bins[40]).toBe(0);
+    expect(frozen.count).toBe(1);
+    expect(other.bins[40]).toBe(0);
+    expectHistogram(stats, ['hold'], []);
+  });
+});
+
 describe('TimingStatistics', () => {
   test('exports an empty summary without inventing a perfect 0 ms average', () => {
     expect(gameplay).toHaveProperty('TimingStatistics');
@@ -57,7 +224,7 @@ describe('TimingStatistics', () => {
     });
   });
 
-  test.each([NaN, Infinity, -Infinity])('ignores non-finite offset %s without poisoning valid samples', (deltaSec) => {
+  test.each([NaN, Infinity, -Infinity, Number.MAX_VALUE, -Number.MAX_VALUE])('ignores offsets non-finite in seconds or milliseconds (%s) without poisoning valid samples', (deltaSec) => {
     const stats = new gameplay.TimingStatistics();
     stats.record('hold', -0.025, 'great');
     stats.record('hold', deltaSec, 'critical');

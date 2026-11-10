@@ -107,7 +107,7 @@ and preference persistence.
 
 ## Result timing diagnostics
 
-The result screen now includes a key-head timing summary and a **判定详情** view. The reference is
+The result screen now includes a key-head timing summary, **判定详情**, and **误差分布** views. The reference is
 [MajdataPlay at `33250cf`](https://github.com/TeamMajdata/MajdataPlay/tree/33250cf75ba2d3256d48583797b31b45fcf9e987),
 especially `ObjectCounter.ReportResult` and `ResultScreenManager`: keep signed errors, retain hold
 head timing, and keep Touch/Slide out of the primary button-calibration average. This is an
@@ -132,8 +132,22 @@ There is currently no autoplay channel. Future automatic/assisted events must be
 manual input before they can participate in calibration. The existing pause rewind can revisit hold
 body time; this work observes and marks that behavior rather than changing hold scoring.
 
+**误差分布** uses the same key-head population as the summary. It follows MajdataPlay's ±150 ms,
+72-bin resolution (about 4.17 ms/bin), but is independently accumulated and rendered as a responsive
+SVG. Internal bins are left-closed/right-open, with +150 ms included in the final bin: boundary
+samples are counted once. Underflow/overflow are reported separately, never clipped into edge bins.
+AVG uses the actual unrounded mean, not bin centers; an out-of-range mean is labelled but not drawn
+at a false edge position. Colors indicate the signed side of each bin, not judgment grades or F/L
+counts: zero belongs to the first nonnegative bin, but counts as neither FAST nor LATE.
+
+The collector keeps six fixed-size histograms, not an unbounded list of inputs. The result seals the
+selected histogram and its bins along with the summary. Empty plots have no fabricated zero-error
+bar or AVG line; one observation is explicitly insufficient to judge stability. This view is separate
+from the six-kind table so neither is squeezed above the other on phones.
+
 `apps/web/test/result.browser.js` covers report isolation, replay, empty/partial results and delayed
-saves. The reference's histogram and a guided calibration flow are not implemented in this phase.
+saves; `histogram.browser.js` checks frozen key-only data, empty/replayed distributions, navigation,
+and narrow/landscape layout. A guided calibration flow is not implemented in this phase.
 
 ## Production
 

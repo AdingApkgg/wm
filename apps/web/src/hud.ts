@@ -144,6 +144,25 @@ const CSS = `
 .wmai-card .wmai-result-table thead th { color:#6cf; font-weight:700; }
 .wmai-card .wmai-result-table tbody th { color:#cde; text-align:left; }
 .wmai-result-details:focus-visible { outline:1px solid #6cf; outline-offset:2px; }
+/* Static error distribution; all sizing stays inside its result subpanel. */
+.wmai-hist-chart { width:100%; max-width:100%; min-width:0; margin:0; text-align:left;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.wmai-hist-svg { display:block; width:100%; max-width:100%; height:auto; font:inherit; font-size:20px; }
+@container (max-width:480px) { .wmai-hist-svg { font-size:27px; } }
+.wmai-hist-tick { fill:#b9c9dd; }
+.wmai-hist-axis { fill:none; stroke:#ffffff36; stroke-width:1; vector-effect:non-scaling-stroke; }
+.wmai-hist-bar { fill:currentColor; }
+.wmai-hist-fast { color:#66ccff; }
+.wmai-hist-late { color:#ff7fb0; }
+.wmai-hist-zero { stroke:#eeeeffb3; stroke-width:1; vector-effect:non-scaling-stroke; }
+.wmai-hist-avg { stroke:#ffd76a; stroke-width:1.6; stroke-dasharray:6 5; vector-effect:non-scaling-stroke; }
+.wmai-hist-caption { font-size:clamp(11px,1.8cqw,14px); line-height:1.55; color:#b9c9dd; }
+.wmai-hist-caption p { margin:.45em 0; }
+.wmai-hist-stats { color:#eef; }
+.wmai-hist-mean { color:#ffd76a; }
+.wmai-hist-state { color:#eef; border-left:2px solid #66ccff; padding-left:.6em; }
+.wmai-hist-overflow { display:flex; flex-wrap:wrap; gap:.2em 1em; }
+.wmai-hist-overflow > span { min-width:0; max-width:100%; }
 `;
 
 export const JUDGE_COLOR: Record<Judgment, string> = {

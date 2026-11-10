@@ -1,4 +1,5 @@
-import type { Kind, TimingSummary } from '@wmai/gameplay';
+import type { Kind, TimingHistogram, TimingSummary } from '@wmai/gameplay';
+import { timingHistogramHtml } from './timing-histogram';
 
 /** A/B are display frames (for example +0.1), not internal tenths. */
 export type RunSettings = {
@@ -14,6 +15,8 @@ export type ResultTimingReport = {
   groups: Record<Kind, TimingSummary>;
   /** The joint sample population of tap + hold + slide-head only. */
   keys: TimingSummary;
+  /** Absent only for in-memory reports made before histogram collection was added. */
+  keyHistogram?: TimingHistogram;
   total: TimingSummary;
   settings: RunSettings;
   settingsChanged: boolean;
@@ -60,6 +63,17 @@ export function timingSummaryHtml(report: ResultTimingReport): string {
     <p class="wmai-result-note">TAP / HOLD 头 / STAR 头${keys.count === 0 ? ' · 按键头暂无有效采样' : ''}</p>
     ${warnings(report)}
   </section>`;
+}
+
+/** A separate view keeps the six-kind table readable without a plot above it. */
+export function timingDistributionHtml(report: ResultTimingReport): string {
+  return `<h1 class="wmai-result-title">误差分布</h1>
+    <h2 class="wmai-result-subtitle">按键头 · 负FAST，正LATE</h2>
+    <div class="wmai-result-details" tabindex="0" role="region" aria-label="按键头误差分布">
+      ${timingSummaryHtml(report)}
+      ${report.interrupted ? '<p class="wmai-result-warning">本局含暂停/回退，校准时优先参考连续游玩</p>' : ''}
+      ${report.keyHistogram ? timingHistogramHtml(report.keyHistogram, report.keys) : '<p class="wmai-result-note">本局未记录误差分布，重开后可查看。</p>'}
+    </div>`;
 }
 
 /** Full card innerHTML; title and HUD-owned actions stay outside the scrolling body. */

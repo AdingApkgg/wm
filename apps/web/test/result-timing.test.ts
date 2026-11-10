@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TimingSummary } from '@wmai/gameplay';
+import * as resultTiming from '../src/result-timing';
 import {
   timingDetailsHtml, timingSummaryHtml, type ResultTimingReport, type RunSettings,
 } from '../src/result-timing';
@@ -122,6 +123,41 @@ describe('timing details', () => {
     r.keys = r.total = { count: 2, fast: 1, late: 1, onTime: 0, avgMs: -0.001, stdDevMs: 0.001 };
     expect(text(timingSummaryHtml(r))).toContain('AVG 0.0 ms');
     expect(text(timingSummaryHtml(r))).not.toContain('-0.0');
+  });
+});
+
+describe('distribution panel', () => {
+  test('old in-memory reports without histogram data do not invent empty observations', () => {
+    const render = resultTiming.timingDistributionHtml;
+    expect(typeof render).toBe('function');
+    const r = report();
+    r.keys = { count: 2, fast: 1, late: 1, onTime: 0, avgMs: 0, stdDevMs: 20 };
+    const html = render(r);
+    expect(text(html)).toContain('本局未记录误差分布');
+    expect(html).not.toContain('<svg');
+    expect(text(html)).toContain('按键头 N=2');
+  });
+
+  test('plots the frozen key histogram with partial, changed and paused-run warnings', () => {
+    const render = resultTiming.timingDistributionHtml;
+    expect(typeof render).toBe('function');
+    const r = report();
+    r.keys = r.total = { count: 1, fast: 0, late: 0, onTime: 1, avgMs: 0, stdDevMs: null };
+    const bins = Array(72).fill(0);
+    bins[36] = 1;
+    r.keyHistogram = { count: 1, minMs: -150, maxMs: 150, bins, underflow: 0, overflow: 0 };
+    Object.freeze(bins);
+    Object.freeze(r.keyHistogram);
+    r.complete = false;
+    r.settingsChanged = r.interrupted = true;
+    const html = render(r);
+    expect(html).toMatch(/<h1\b[^>]*>误差分布<\/h1>/);
+    expect(html).toContain('<svg');
+    expect(text(html)).toContain('仅1个样本');
+    expect(text(html)).toContain('暂停/回退');
+    expect(text(html)).toContain('中途调整');
+    expect(text(html)).toContain('未完成游玩');
+    expect(r.keyHistogram.bins[36]).toBe(1);
   });
 });
 

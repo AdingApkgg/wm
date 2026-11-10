@@ -33,7 +33,7 @@ import { Hud } from './hud';
 import { type SceneSettings, scenePreferences } from './scene';
 import { JUDGE_UNIT, clampStep, loadTimingPreferences, saveTimingPreferences, timingClocks } from './timing';
 import { guideTimes } from './guide-events';
-import { type ResultTimingReport, type RunSettings, timingDetailsHtml, timingSummaryHtml } from './result-timing';
+import { type ResultTimingReport, type RunSettings, timingDetailsHtml, timingDistributionHtml, timingSummaryHtml } from './result-timing';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -132,7 +132,7 @@ export class Game {
   private runSettingsChanged = false;
   private runPaused = false;
   private timingReport: ResultTimingReport | null = null;
-  private resultDetails = false;
+  private resultPanel: 'summary' | 'details' | 'histogram' = 'summary';
   private pausedAt = 0;
   private countUntil = 0;
   private catalog: Catalog | null = null;
@@ -267,7 +267,7 @@ export class Game {
     this.loadController = null;
     this.sceneOpen = false;
     this.timingOpen = false;
-    if (s.name !== 'result') this.resultDetails = false;
+    if (s.name !== 'result') this.resultPanel = 'summary';
     this.guide.stop();
     this.catalogVersion++;
     this.importVersion++;
@@ -361,8 +361,8 @@ export class Game {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
-      if (this.resultDetails && this.state === 'result') {
-        if (e.code === 'Escape') { this.resultDetails = false; this.showCard(); e.preventDefault(); }
+      if (this.resultPanel !== 'summary' && this.state === 'result') {
+        if (e.code === 'Escape') { this.resultPanel = 'summary'; this.showCard(); e.preventDefault(); }
         else if (e.code === 'KeyR') this.start();
         return;
       }
@@ -455,13 +455,14 @@ export class Game {
     switch (a) {
       case 'backdrop':
         if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
-        else if (this.state === 'result' && this.resultDetails) { this.resultDetails = false; this.showCard(); }
+        else if (this.state === 'result' && this.resultPanel !== 'summary') { this.resultPanel = 'summary'; this.showCard(); }
         else if (this.state === 'result' || this.state === 'paused') this.quit();
         return;
       case 'pause': if (this.state === 'playing') this.pause(); return;
       case 'start': if (this.state === 'ready') this.start(); return;
-      case 'resultdetails': if (this.state === 'result' && this.timingReport) { this.resultDetails = true; this.showCard(); } return;
-      case 'resultsummary': this.resultDetails = false; this.showCard(); return;
+      case 'resultdetails': if (this.state === 'result' && this.timingReport) { this.resultPanel = 'details'; this.showCard(); } return;
+      case 'resulthistogram': if (this.state === 'result' && this.timingReport) { this.resultPanel = 'histogram'; this.showCard(); } return;
+      case 'resultsummary': this.resultPanel = 'summary'; this.showCard(); return;
       case 'restart': this.start(); return;
       case 'resume': if (this.state === 'paused') this.resume(); return;
       case 'retryload': if (this.state === 'load-error') void this.openSong(this.loadingId); return;
@@ -643,7 +644,7 @@ export class Game {
     this.judge = null;
     this.runSettings = null;
     this.timingReport = null;
-    this.resultDetails = false;
+    this.resultPanel = 'summary';
     this.hud.setBackground(song.bgUrl ?? null);
     this.hud.setCombo(0);
     this.hud.setScore('');
@@ -924,7 +925,7 @@ export class Game {
     this.runSettingsChanged = false;
     this.runPaused = false;
     this.timingReport = null;
-    this.resultDetails = false;
+    this.resultPanel = 'summary';
     this.sceneOpen = false;
     this.timingOpen = false;
     this.guide.setEvents(guideTimes(this.diff));
@@ -1015,9 +1016,13 @@ export class Game {
     const complete = this.notes.length > 0 && total >= this.notes.length;
     const groups = judge.timing.byKind();
     for (const group of Object.values(groups)) Object.freeze(group);
+    const keyKinds = ['tap', 'hold', 'slide-head'] as const;
+    const keyHistogram = judge.timing.histogram(keyKinds);
+    Object.freeze(keyHistogram.bins);
     this.timingReport = Object.freeze({
       groups: Object.freeze(groups),
-      keys: Object.freeze(judge.timing.summary(['tap', 'hold', 'slide-head'])),
+      keys: Object.freeze(judge.timing.summary(keyKinds)),
+      keyHistogram: Object.freeze(keyHistogram),
       total: Object.freeze(judge.timing.summary()), settings: this.runSettings,
       settingsChanged: this.runSettingsChanged, interrupted: this.runPaused, complete,
     });
@@ -1026,7 +1031,7 @@ export class Game {
     this.renderer.setIsPlaying(false);
     this.hud.setCombo(0);
     this.newRecord = false;
-    this.resultDetails = false;
+    this.resultPanel = 'summary';
     // A same-URL result navigation need not remount React's route effect after a replay.
     this.state = 'result';
     if (this.entryId) this.go({ name: 'result', id: this.entryId });
@@ -1243,10 +1248,12 @@ export class Game {
       return;
     }
     if (this.state === 'result') {
-      if (this.resultDetails && this.timingReport) {
-        this.hud.showCard(timingDetailsHtml(this.timingReport));
+      if (this.resultPanel !== 'summary' && this.timingReport) {
+        const histogram = this.resultPanel === 'histogram';
+        this.hud.showCard(histogram ? timingDistributionHtml(this.timingReport) : timingDetailsHtml(this.timingReport));
         this.hud.setActions([
           { label: '返回结算', act: 'resultsummary', pri: true },
+          { label: histogram ? '判定详情' : '误差分布', act: histogram ? 'resultdetails' : 'resulthistogram' },
           { label: '再来一次', act: 'restart' },
         ]);
         return;
@@ -1272,6 +1279,7 @@ export class Game {
       this.hud.setActions([
         { label: '再来一次', act: 'restart', pri: true },
         { label: '判定详情', act: 'resultdetails' },
+        { label: '误差分布', act: 'resulthistogram' },
         { label: '返回选歌', act: 'back' },
       ]);
       return;
