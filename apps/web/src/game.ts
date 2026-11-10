@@ -33,6 +33,7 @@ import { Hud } from './hud';
 import { type SceneSettings, scenePreferences } from './scene';
 import { JUDGE_UNIT, clampStep, loadTimingPreferences, saveTimingPreferences, timingClocks } from './timing';
 import { guideTimes } from './guide-events';
+import { type ResultTimingReport, type RunSettings, timingDetailsHtml, timingSummaryHtml } from './result-timing';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -127,6 +128,11 @@ export class Game {
   private loadReturn: 'select' | 'online' = 'select';
   private scores = new Map<string, ScoreRecord>();
   private newRecord = false;
+  private runSettings: RunSettings | null = null;
+  private runSettingsChanged = false;
+  private runPaused = false;
+  private timingReport: ResultTimingReport | null = null;
+  private resultDetails = false;
   private pausedAt = 0;
   private countUntil = 0;
   private catalog: Catalog | null = null;
@@ -261,6 +267,7 @@ export class Game {
     this.loadController = null;
     this.sceneOpen = false;
     this.timingOpen = false;
+    if (s.name !== 'result') this.resultDetails = false;
     this.guide.stop();
     this.catalogVersion++;
     this.importVersion++;
@@ -279,7 +286,7 @@ export class Game {
         break;
       case 'result':
         /* a bare result link only means something for the run still in memory */
-        if (!this.judge || this.entryId !== s.id) { this.go({ name: 'play', id: s.id }, true); return; }
+        if (!this.judge || !this.timingReport || this.entryId !== s.id) { this.go({ name: 'play', id: s.id }, true); return; }
         this.state = 'result';
         this.showCard();
         break;
@@ -354,6 +361,11 @@ export class Game {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
+      if (this.resultDetails && this.state === 'result') {
+        if (e.code === 'Escape') { this.resultDetails = false; this.showCard(); e.preventDefault(); }
+        else if (e.code === 'KeyR') this.start();
+        return;
+      }
       if (this.timingOpen) {
         if (e.code === 'Escape') { this.timingOpen = false; this.showCard(); e.preventDefault(); }
         else if (e.code === 'BracketLeft') this.changeJudge(-1, 0);
@@ -443,10 +455,13 @@ export class Game {
     switch (a) {
       case 'backdrop':
         if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
+        else if (this.state === 'result' && this.resultDetails) { this.resultDetails = false; this.showCard(); }
         else if (this.state === 'result' || this.state === 'paused') this.quit();
         return;
       case 'pause': if (this.state === 'playing') this.pause(); return;
       case 'start': if (this.state === 'ready') this.start(); return;
+      case 'resultdetails': if (this.state === 'result' && this.timingReport) { this.resultDetails = true; this.showCard(); } return;
+      case 'resultsummary': this.resultDetails = false; this.showCard(); return;
       case 'restart': this.start(); return;
       case 'resume': if (this.state === 'paused') this.resume(); return;
       case 'retryload': if (this.state === 'load-error') void this.openSong(this.loadingId); return;
@@ -524,6 +539,7 @@ export class Game {
   private get shiftB() { return this.judgeB * JUDGE_UNIT; }
 
   private changeJudge(a: number, b: number) {
+    if (a || b) this.markRunSettingsChanged();
     this.judgeA = clampStep(this.judgeA + a);
     this.judgeB = clampStep(this.judgeB + b);
     this.saveJudgePreferences();
@@ -544,6 +560,7 @@ export class Game {
 
   setTimingSounds(guide: boolean, hit: boolean) {
     const changed = this.guideEnabled !== guide;
+    if (changed || this.hitEnabled !== hit) this.markRunSettingsChanged();
     this.guideEnabled = guide;
     this.hitEnabled = hit;
     if (!guide) this.guide.stop();
@@ -567,7 +584,9 @@ export class Game {
   }
 
   private changeSpeed(d: number) {
+    const previous = this.speed;
     this.speed = Math.round(Math.max(SP_MIN, Math.min(SP_MAX, this.speed + d)) * 10) / 10;
+    if (previous !== this.speed) this.markRunSettingsChanged();
     this.renderer.setHiSpeed(this.speed);
     this.save('wmai_speed', this.speed);
   }
@@ -578,9 +597,10 @@ export class Game {
   get judgeTuning() { return { a: this.judgeA / 10, b: this.judgeB / 10 }; }
 
   setJudgeAB(a: number, b: number) {
-    const previousA = this.judgeA;
+    const previousA = this.judgeA, previousB = this.judgeB;
     this.judgeA = clampStep(a * 10);
     this.judgeB = clampStep(b * 10);
+    if (previousA !== this.judgeA || previousB !== this.judgeB) this.markRunSettingsChanged();
     this.saveJudgePreferences();
     if (previousA !== this.judgeA && this.guideEnabled && this.state === 'playing') {
       this.guide.reset(this.audio.currentTime - this.offset - this.shiftA);
@@ -590,7 +610,9 @@ export class Game {
   }
 
   private setOffset(sec: number) {
+    const previous = this.offset;
     this.offset = Math.max(-0.3, Math.min(0.3, Math.round(sec * 1000) / 1000));
+    if (previous !== this.offset) this.markRunSettingsChanged();
     this.save('wmai_offset', this.offset);
   }
 
@@ -619,6 +641,9 @@ export class Game {
     this.diffIdx = set.difficulties.length - 1;
     this.notes = this.diff.notes;
     this.judge = null;
+    this.runSettings = null;
+    this.timingReport = null;
+    this.resultDetails = false;
     this.hud.setBackground(song.bgUrl ?? null);
     this.hud.setCombo(0);
     this.hud.setScore('');
@@ -879,7 +904,27 @@ export class Game {
 
   /* ──────── run control ──────── */
 
+  get resultTiming(): ResultTimingReport | null { return this.timingReport; }
+
+  private currentRunSettings(): RunSettings {
+    return {
+      a: this.judgeA / 10, b: this.judgeB / 10, offsetMs: this.offset * 1000,
+      speed: this.speed, guide: this.guideEnabled, hit: this.hitEnabled,
+    };
+  }
+
+  private markRunSettingsChanged() {
+    if (this.runSettings && !this.timingReport && ['playing', 'paused', 'countdown'].includes(this.state)) {
+      this.runSettingsChanged = true;
+    }
+  }
+
   private start() {
+    this.runSettings = Object.freeze(this.currentRunSettings());
+    this.runSettingsChanged = false;
+    this.runPaused = false;
+    this.timingReport = null;
+    this.resultDetails = false;
     this.sceneOpen = false;
     this.timingOpen = false;
     this.guide.setEvents(guideTimes(this.diff));
@@ -934,6 +979,7 @@ export class Game {
 
   /** Freeze mid-run: the clock stops where it is and nothing is judged until the count-in ends. */
   private pause() {
+    this.runPaused = true;
     this.guide.stop();
     this.pausedAt = this.audio.pause();
     this.held.clear();
@@ -963,19 +1009,29 @@ export class Game {
   }
 
   private finish() {
+    const judge = this.judge;
+    if (!judge || !this.runSettings || this.timingReport) return;
+    const total = Object.values(judge.counts).reduce((a, b) => a + b, 0);
+    const complete = this.notes.length > 0 && total >= this.notes.length;
+    const groups = judge.timing.byKind();
+    for (const group of Object.values(groups)) Object.freeze(group);
+    this.timingReport = Object.freeze({
+      groups: Object.freeze(groups),
+      keys: Object.freeze(judge.timing.summary(['tap', 'hold', 'slide-head'])),
+      total: Object.freeze(judge.timing.summary()), settings: this.runSettings,
+      settingsChanged: this.runSettingsChanged, interrupted: this.runPaused, complete,
+    });
     this.guide.stop();
     this.audio.stop();
     this.renderer.setIsPlaying(false);
     this.hud.setCombo(0);
     this.newRecord = false;
-    /* the result is addressable, so a refresh (or a shared link) keeps the run in front of you */
+    this.resultDetails = false;
+    // A same-URL result navigation need not remount React's route effect after a replay.
+    this.state = 'result';
     if (this.entryId) this.go({ name: 'result', id: this.entryId });
-    else this.state = 'result';
-    const judge = this.judge;
-    if (!judge) return this.showCard();
-    const total = Object.values(judge.counts).reduce((a, b) => a + b, 0);
     /* only a full run is a score */
-    if (total >= this.notes.length && this.entryId) {
+    if (complete && this.entryId) {
       const rec = {
         songId: this.entryId, diff: this.diff.index, ach: judge.achievement(),
         clear: judge.clearType(), combo: judge.bestCombo, notes: this.notes.length, at: Date.now(),
@@ -983,8 +1039,10 @@ export class Game {
       const key = `${rec.songId}/${rec.diff}`;
       const prev = this.scores.get(key);
       library.submit(rec).then((saved) => {
+        const known = this.scores.get(key);
+        if (saved && (!known || rec.ach > known.ach)) this.scores.set(key, rec);
+        if (this.judge !== judge) return; // A previous run's delayed save cannot decorate a new result.
         this.newRecord = saved && (!prev || rec.ach > prev.ach);
-        if (saved) this.scores.set(key, rec);
         if (this.state === 'result') this.showCard();
       }).catch(() => { /* storage denied — the run still stands */ });
     }
@@ -1185,10 +1243,18 @@ export class Game {
       return;
     }
     if (this.state === 'result') {
+      if (this.resultDetails && this.timingReport) {
+        this.hud.showCard(timingDetailsHtml(this.timingReport));
+        this.hud.setActions([
+          { label: '返回结算', act: 'resultsummary', pri: true },
+          { label: '再来一次', act: 'restart' },
+        ]);
+        return;
+      }
       const judge = this.judge;
       const cnt = judge?.counts ?? { critical: 0, perfect: 0, great: 0, good: 0, miss: 0 };
       const total = Object.values(cnt).reduce((a, b) => a + b, 0);
-      this.hud.showCard(`
+      const resultCard = this.hud.showCard(`
         <h1>${escapeHtml(this.set.title)}</h1><h2>${this.diff.label} ${this.diff.level}</h2>
         <div class="big">${(judge?.achievement() ?? 0).toFixed(4)}%</div>
         ${this.newRecord ? '<div class="row" style="color:#ffd76a"><b>NEW RECORD</b></div>' : ''}
@@ -1200,9 +1266,12 @@ export class Game {
           <tr><td>GOOD</td><td>${cnt.good}</td></tr>
           <tr><td>MISS</td><td>${cnt.miss}</td></tr>
         </table>
+        ${this.timingReport ? timingSummaryHtml(this.timingReport) : ''}
         <div class="hint"><span class="key">R</span> 重开　·　点击返回选歌</div>`);
+      resultCard?.classList.add('wmai-result-main-card');
       this.hud.setActions([
         { label: '再来一次', act: 'restart', pri: true },
+        { label: '判定详情', act: 'resultdetails' },
         { label: '返回选歌', act: 'back' },
       ]);
       return;

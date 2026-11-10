@@ -11,6 +11,7 @@ import type { Playable } from './play';
 import { type Layout, isWifi, pointAlongPath, wifiRays } from './slide';
 import { DX, NW, PT, SLIDE_WIN, WIN, WIN_TOUCH, breakExtra, downgrade, grade } from './scoring';
 import type { ClearType, Judgment } from './types';
+import { TimingStatistics } from './timing-stats';
 
 /** How many sensors ahead of the trace a press may land — a fast drag skips a frame or two. */
 const TRACE_LOOKAHEAD = 3;
@@ -76,6 +77,8 @@ export class JudgeSession {
   private readonly maxDx: number;
 
   readonly counts: Record<Judgment, number> = { critical: 0, perfect: 0, great: 0, good: 0, miss: 0 };
+  /** Real input/completion observations only; heads are sampled before body grading can lose them. */
+  readonly timing = new TimingStatistics();
 
   constructor(
     private readonly notes: Playable[],
@@ -151,6 +154,7 @@ export class JudgeSession {
     this.hooks.onSound?.(soundFor(best.n));
     const delta = t - best.n.time;
     const j = grade(Math.abs(delta), WIN);
+    this.timing.record(best.n.kind, delta, j);
     if (best.n.kind === 'hold') { best.head = j; best.headEarly = delta < 0; }
     else this.settle(best, j, delta < 0, Math.abs(delta));
   }
@@ -173,6 +177,7 @@ export class JudgeSession {
     this.hooks.onSound?.('touch');
     const delta = t - best.n.time;
     const j = grade(Math.abs(delta), WIN_TOUCH);
+    this.timing.record(best.n.kind, delta, j);
     if (best.n.kind === 'touch-hold') { best.head = j; best.headEarly = delta < 0; }
     else this.settle(best, j, delta < 0, Math.abs(delta));
   }
@@ -263,8 +268,11 @@ export class JudgeSession {
     const n = a.n;
     const end = n.time + (n.slideDelay ?? 0) + (n.slideDur ?? 0);
     const d = Math.max(0, t - end);
+    const judgment = grade(d, SLIDE_WIN);
+    // Preserve early tail timing for diagnostics; early-free grading remains unchanged.
+    this.timing.record(n.kind, t - end, judgment);
     this.hooks.onSound?.('slide');
-    this.settle(a, grade(d, SLIDE_WIN), t < end, d);
+    this.settle(a, judgment, t < end, d);
   }
 
   private checkMiss(t: number) {

@@ -1,6 +1,7 @@
 /** Framework-free gameplay: chart model, panel geometry, input, judgment and scoring. */
 export * from './types';
 export * from './scoring';
+export * from './timing-stats';
 export * from './play';
 export * from './chart';
 export * from './areas';

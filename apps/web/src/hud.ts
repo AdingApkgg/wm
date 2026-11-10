@@ -117,6 +117,33 @@ const CSS = `
 .wmai-card td { padding:.12em .7em; font-size:clamp(10px,1.8cqw,15px); }
 .wmai-card td:first-child { color:#89a; text-align:right; }
 .wmai-card td:last-child { text-align:left; font-weight:700; }
+/* Result timing: the details body scrolls; the main card also fits short landscape windows. */
+.wmai-result-main-card { box-sizing:border-box; max-height:calc(100dvh - 24px);
+  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.wmai-card .wmai-result-title { margin:0 0 .2em; }
+.wmai-card .wmai-result-subtitle { margin:0 0 .7em; }
+.wmai-result-details { box-sizing:border-box; width:min(540px,68cqw); max-width:100%;
+  max-height:min(60dvh,calc(100dvh - 190px)); overflow-y:auto; overflow-x:hidden;
+  text-align:left; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#ffffff33 transparent; }
+.wmai-result-summary, .wmai-result-settings { font-size:clamp(11px,1.8cqw,14px);
+  line-height:1.5; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.wmai-result-summary { margin:.6em 0; }
+.wmai-result-summary p, .wmai-result-settings p { margin:.3em 0; }
+.wmai-result-note { font-size:clamp(11px,1.7cqw,13px); color:#9ab; line-height:1.5; margin:.6em 0; }
+.wmai-result-empty { color:#6cf; }
+.wmai-result-warning { color:#ffd76a; border-left:2px solid #ffd76a; padding:.25em .5em; text-align:left; }
+.wmai-result-settings { margin-top:.7em; border-top:1px solid #ffffff1a; padding-top:.5em; }
+.wmai-result-settings h3 { font-size:inherit; color:#6cf; margin:0 0 .3em; }
+.wmai-card .wmai-result-table { width:100%; table-layout:fixed; margin:.6em 0; }
+.wmai-result-kind { width:30%; }
+.wmai-result-count { width:12%; }
+.wmai-result-fl { width:20%; }
+.wmai-card .wmai-result-table th, .wmai-card .wmai-result-table td {
+  padding:.4em .12em; font-size:clamp(11px,1.7cqw,13px); line-height:1.4; text-align:center;
+  overflow-wrap:anywhere; border-bottom:1px solid #ffffff12; font-weight:500; }
+.wmai-card .wmai-result-table thead th { color:#6cf; font-weight:700; }
+.wmai-card .wmai-result-table tbody th { color:#cde; text-align:left; }
+.wmai-result-details:focus-visible { outline:1px solid #6cf; outline-offset:2px; }
 `;
 
 export const JUDGE_COLOR: Record<Judgment, string> = {

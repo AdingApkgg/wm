@@ -105,6 +105,36 @@ Browser integration checks live in `apps/web/test/game.browser.js` and `timing.b
 A-tuning alignment, catalogue refresh ordering/errors, import completion, scene shortcut isolation,
 and preference persistence.
 
+## Result timing diagnostics
+
+The result screen now includes a key-head timing summary and a **判定详情** view. The reference is
+[MajdataPlay at `33250cf`](https://github.com/TeamMajdata/MajdataPlay/tree/33250cf75ba2d3256d48583797b31b45fcf9e987),
+especially `ObjectCounter.ReportResult` and `ResultScreenManager`: keep signed errors, retain hold
+head timing, and keep Touch/Slide out of the primary button-calibration average. This is an
+independent implementation, not a copy of its Unity code or assets.
+
+- Summary N, FAST/LATE, AVG and population standard deviation σ all use the same union of TAP,
+  HOLD heads and STAR heads. Touch, Touch-Hold heads and Slide completion errors appear separately.
+- These are **sampled early/late counts including CP**, comparable to an all-judgments display,
+  not the current grade-label FAST/LATE count. Zero-error observations count in N but neither F/L.
+- MISS, unmatched presses and synthetic timeout deltas are excluded. Heads are sampled once on
+  input, before hold-body grading; slide diagnostics keep the signed error while early-free grading
+  still uses the original clamped value. No judgment windows, score weights or BREAK bonus rules
+  change. Slide errors use wmai's existing tail target, not Majplay's last-zone judgment target.
+- No observations means AVG is unavailable (—); fewer than two means σ is unavailable. Per-kind σ,
+  these empty states and a frozen opening-settings snapshot are wmai additions, not claims about
+  upstream features. The report marks partial play, mid-run setting changes and pause/rewind.
+- Results are sealed before navigation or asynchronous score saving. Restart creates a new session;
+  later setting edits and previous-run save callbacks cannot rewrite the result. Reports remain in
+  memory only; IndexedDB song/best-score schemas are unchanged.
+
+There is currently no autoplay channel. Future automatic/assisted events must be distinguished from
+manual input before they can participate in calibration. The existing pause rewind can revisit hold
+body time; this work observes and marks that behavior rather than changing hold scoring.
+
+`apps/web/test/result.browser.js` covers report isolation, replay, empty/partial results and delayed
+saves. The reference's histogram and a guided calibration flow are not implemented in this phase.
+
 ## Production
 
 The public site uses Caddy behind Cloudflare Tunnel, serving a built snapshot rather than Vite's
