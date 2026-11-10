@@ -56,6 +56,12 @@ export interface SessionOptions {
 }
 
 export class JudgeSession {
+  /**
+   * Judgment tuning B: the instant everything is judged against moves later by this much, while the
+   * notes keep their drawn position. Positive values therefore cancel a habit of hitting late — a
+   * hit 30 ms behind the note reads as on time once the shift is 30 ms.
+   */
+  lateSec = 0;
   private active: ActiveNote[] = [];
   private nextIdx = 0;
 
@@ -123,12 +129,14 @@ export class JudgeSession {
 
   /** Spawn due notes, advance holds and time out misses. `t` is song time in seconds. */
   advance(t: number, dt: number) {
+    t -= this.lateSec;
     this.spawn(t);
     this.updateHolds(t, dt);
     this.checkMiss(t);
   }
 
-  pressButton(button: number, t: number) {
+  pressButton(button: number, raw: number) {
+    const t = raw - this.lateSec;
     let best: ActiveNote | null = null;
     let bestD = Infinity;
     for (const a of this.active) {
@@ -147,7 +155,8 @@ export class JudgeSession {
     else this.settle(best, j, delta < 0, Math.abs(delta));
   }
 
-  pressArea(area: Area, t: number) {
+  pressArea(area: Area, raw: number) {
+    const t = raw - this.lateSec;
     this.trace(area, t);
 
     let best: ActiveNote | null = null;

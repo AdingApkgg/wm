@@ -184,3 +184,42 @@ describe('achievement and clear type', () => {
     expect(s.clearType()).toBe('FAILED');
   });
 });
+
+describe('judgment tuning B', () => {
+  test('a late press becomes critical once the judged instant is shifted by it', () => {
+    const { s } = session(build([tap(8)]));
+    s.advance(1, 0.016);
+    const t = s.noteAt(0)!.time;
+    s.pressButton(1, t + 0.04);
+    expect(s.counts.great).toBe(1);
+  });
+
+  test('lateSec moves the judged instant, not the note', () => {
+    const { s } = session(build([tap(8)]));
+    s.lateSec = 0.04;
+    s.advance(1, 0.016);
+    const t = s.noteAt(0)!.time;
+    expect(t).toBe(2);
+    s.pressButton(1, t + 0.04);
+    expect(s.counts.critical).toBe(1);
+  });
+
+  test('a negative shift pulls the instant earlier, so an early press scores', () => {
+    const { s } = session(build([tap(8)]));
+    s.lateSec = -0.04;
+    s.advance(1, 0.016);
+    const t = s.noteAt(0)!.time;
+    s.pressButton(1, t - 0.04);
+    expect(s.counts.critical).toBe(1);
+  });
+
+  test('the shift also moves the miss deadline', () => {
+    const { s } = session(build([tap(8)]));
+    s.lateSec = 0.1;
+    const t = s.noteAt(0)!.time;
+    s.advance(t + 0.15 + 0.05, 0.016);       // 50 ms past the window, 100 ms into the shift
+    expect(s.counts.miss).toBe(0);
+    s.advance(t + 0.15 + 0.11, 0.016);
+    expect(s.counts.miss).toBe(1);
+  });
+});

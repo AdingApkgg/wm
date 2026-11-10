@@ -45,6 +45,9 @@ import { type ScoreRecord, library, packageId } from './storage';
 
 /* ── Speed: the engine's own 3-9 hi-speed scale ── */
 const SP_MIN = 3, SP_MAX = 9, SP_STEP = 0.5, SP_DEF = 6;
+/** Judgment tuning: 0.1 steps, each worth 0.5 ms, so the ±2.0 range spans ±10 ms. */
+const JUDGE_UNIT = 0.0005, JUDGE_MAX = 20;
+const clampStep = (n: number) => (Number.isFinite(n) ? Math.max(-JUDGE_MAX, Math.min(JUDGE_MAX, Math.round(n))) : 0);
 /** Engine constants: approach time at hi-speed 1.0, and its internal conversion factor. */
 const BASE_APPROACH_MS = 2250, HS_FACTOR = (2 / 3) * 0.9;
 
@@ -128,6 +131,9 @@ export class Game {
   private state: State = 'loading';
   private speed = SP_DEF;
   private offset = 0;
+  /** judgment tuning, in 0.1 ms steps: A moves the notes and the judged instant, B only the instant */
+  private judgeA = 0;
+  private judgeB = 0;
   private calib: { clicks: number[]; next: number; taps: number[] } | null = null;
   private serialWanted = false;
   private panelTick = 0;
@@ -343,6 +349,10 @@ export class Game {
       else if (e.code === 'ArrowLeft') this.changeSpeed(-SP_STEP);
       else if (e.code === 'Minus') this.changeOffset(-0.005);
       else if (e.code === 'Equal') this.changeOffset(0.005);
+      else if (e.code === 'BracketLeft') { this.changeJudge(-1, 0); return; }
+      else if (e.code === 'BracketRight') { this.changeJudge(1, 0); return; }
+      else if (e.code === 'Comma') { this.changeJudge(0, -1); return; }
+      else if (e.code === 'Period') { this.changeJudge(0, 1); return; }
       else if (e.code === 'KeyK') this.startCalibration();
       else return;
       this.showCard();
@@ -376,6 +386,12 @@ export class Game {
       case 'diffdn': this.cycleDiff(-1); this.showCard(); return;
       case 'spup': this.changeSpeed(SP_STEP); this.showCard(); return;
       case 'spdn': this.changeSpeed(-SP_STEP); this.showCard(); return;
+      case 'jaup': case 'jadn': case 'jbup': case 'jbdn': {
+        /* the labels are per-axis; the step is always one tenth */
+        const dir = a === 'jadn' || a === 'jbdn' ? -1 : 1;
+        this.changeJudge(a[1] === 'a' ? dir : 0, a[1] === 'b' ? dir : 0);
+        return;
+      }
       case 'calib': this.startCalibration(); return;
       case 'calapply': this.applyCalibration(); return;
       case 'calcancel': this.endCalibration(); return;
@@ -405,12 +421,27 @@ export class Game {
       if (v >= SP_MIN && v <= SP_MAX) this.speed = v;
       const o = num('wmai_offset');
       if (Number.isFinite(o)) this.offset = o;
+      const ab = (localStorage.getItem('wmai_judgeab') ?? '').split(',').map((x) => parseInt(x, 10));
+      this.judgeA = clampStep(ab[0]);
+      this.judgeB = clampStep(ab[1]);
       this.serialWanted = localStorage.getItem('wmai_serial') === '1';
       this.input.panelButtons = localStorage.getItem('wmai_panelkeys') !== '0';
     } catch { /* private mode */ }
   }
 
-  private save(k: string, v: number) { try { localStorage.setItem(k, String(v)); } catch { /* ignore */ } }
+  private save(k: string, v: number | string) { try { localStorage.setItem(k, String(v)); } catch { /* ignore */ } }
+
+  /** Tuning units are 0.1 of a millisecond-step; ±2.0 is the arcade's whole range. */
+  private get shiftA() { return this.judgeA * JUDGE_UNIT; }
+  private get shiftB() { return this.judgeB * JUDGE_UNIT; }
+
+  private changeJudge(a: number, b: number) {
+    this.judgeA = clampStep(this.judgeA + a);
+    this.judgeB = clampStep(this.judgeB + b);
+    this.save('wmai_judgeab', `${this.judgeA},${this.judgeB}`);
+    if (this.judge) this.judge.lateSec = this.shiftB;
+    this.showCard();
+  }
 
   private changeSpeed(d: number) {
     this.speed = Math.round(Math.max(SP_MIN, Math.min(SP_MAX, this.speed + d)) * 10) / 10;
@@ -419,6 +450,17 @@ export class Game {
   }
 
   private changeOffset(d: number) { this.setOffset(this.offset + d); }
+
+  /** Debug / automation surface: both tunings in whole 0.1 steps, and a setter for them. */
+  get judgeTuning() { return { a: this.judgeA / 10, b: this.judgeB / 10 }; }
+
+  setJudgeAB(a: number, b: number) {
+    this.judgeA = clampStep(a * 10);
+    this.judgeB = clampStep(b * 10);
+    this.save('wmai_judgeab', `${this.judgeA},${this.judgeB}`);
+    if (this.judge) this.judge.lateSec = this.shiftB;
+    this.showCard();
+  }
 
   private setOffset(sec: number) {
     this.offset = Math.max(-0.3, Math.min(0.3, Math.round(sec * 1000) / 1000));
@@ -711,6 +753,7 @@ export class Game {
       },
     }, this.approach);
 
+    this.judge.lateSec = this.shiftB;
     this.showCard();
     this.hud.setCombo(0);
     this.audio.play();
@@ -775,7 +818,7 @@ export class Game {
 
   private frame() {
     if (this.state === 'calibrate') { this.updateCalibration(); return; }
-    if (this.state === 'paused') { this.renderAt(this.pausedAt); return; }
+    if (this.state === 'paused') { this.renderField(this.pausedAt); return; }
     if (this.state === 'ready' && serial.status === 'on') {
       /* the console readout is live; the rest of the card only redraws on changes */
       const now = performance.now();
@@ -785,7 +828,7 @@ export class Game {
     if (this.state === 'countdown') {
       const left = this.countUntil - performance.now();
       if (left <= 0) { this.resumeNow(); return; }
-      this.renderAt(this.pausedAt);
+      this.renderField(this.pausedAt);
       this.hud.showCard(`<div class="big">${Math.ceil(left / 1000)}</div><div class="hint">准备</div>`);
       return;
     }
@@ -796,17 +839,17 @@ export class Game {
     const now = performance.now();
     const dt = Math.min(0.1, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
-    const t = this.audio.currentTime - this.offset;
+    const raw = this.audio.currentTime;
+    const t = raw - this.offset;
 
     for (const p of this.input.flushButtons()) judge.pressButton(p.value, t - (now - p.at) / 1000);
     for (const p of this.input.flushAreas()) judge.pressArea(p.value, t - (now - p.at) / 1000);
     judge.advance(t, dt);
 
-    const { chart, timing, timeline } = this.diff;
-    this.renderer.renderFrame(chart, timeline.beatFromMs(timing.toMs(t)), 4);
+    this.renderField(raw);
 
     this.hud.setScore(`${judge.achievement().toFixed(2)}%`);
-    this.hud.setStatus(`SPEED ${this.speed.toFixed(1)}   OFFSET ${this.offsetText()}   ${this.panelNote}`);
+    this.hud.setStatus(`SPEED ${this.speed.toFixed(1)}   OFFSET ${this.offsetText()}   JUDGE A${this.stepText(this.judgeA)} B${this.stepText(this.judgeB)}   ${this.panelNote}`);
 
     if (judge.settled) {
       this.endTimer += dt;
@@ -814,10 +857,11 @@ export class Game {
     }
   }
 
-  /** Draw the field at a fixed time, judging nothing — used while paused and counting in. */
-  private renderAt(t: number) {
+  /** Draw the field at a raw audio time, judging nothing — used while paused and counting in. */
+  private renderField(raw: number) {
     if (!this.set) return;
     const { chart, timing, timeline } = this.diff;
+    const t = raw - this.offset - this.shiftA;
     this.renderer.renderFrame(chart, timeline.beatFromMs(timing.toMs(t)), 4);
   }
 
@@ -923,12 +967,15 @@ export class Game {
         <div class="row">谱师 ${escapeHtml(d.designer || '—')}　NOTES ${d.notes.length}${
           best ? `　最佳 <b>${best.ach.toFixed(2)}%</b> ${best.clear}` : ''}</div>
         <div class="row">流速 <b>${this.speed.toFixed(1)}</b> <span class="key">←→</span>　偏移 <b>${this.offsetText()}</b> <span class="key">-/=</span>　<span class="key">K</span> 校准</div>
+        <div class="row">判定 A <b>${this.stepText(this.judgeA)}</b> <span class="key">[ ]</span>　B <b>${this.stepText(this.judgeB)}</b> <span class="key">, .</span>　合计 <b>${this.totalJudgeText()}</b></div>
         <div class="row">手台 <b>${escapeHtml(this.panelNote)}</b> <span class="key">P</span> ${serial.status === 'on' ? '断开' : '连接'}　<span class="key">B</span> A区${this.input.panelButtons ? '当按键' : '仅感应'}</div>
         <div class="hint"><span class="key">Space</span> 开始　·　<span class="key">Esc</span> 选歌　·　游玩中 <span class="key">Esc</span> 暂停</div>`);
       this.hud.setActions([
         { label: '开始', act: 'start', pri: true },
         { label: '难度 +', act: 'diffup' }, { label: '难度 −', act: 'diffdn' },
         { label: '流速 +', act: 'spup' }, { label: '流速 −', act: 'spdn' },
+        { label: '判A +', act: 'jaup' }, { label: '判A −', act: 'jadn' },
+        { label: '判B +', act: 'jbup' }, { label: '判B −', act: 'jbdn' },
         { label: '校准', act: 'calib' }, { label: '返回', act: 'back' },
       ]);
       return;
@@ -994,6 +1041,15 @@ export class Game {
       { label: '导入谱面', act: 'import' },
       { label: '在线曲库', act: 'online' },
     ]);
+  }
+
+  private stepText(n: number) {
+    return `${n >= 0 ? '+' : '−'}${(Math.abs(n) / 10).toFixed(1)}`;
+  }
+
+  private totalJudgeText() {
+    const ms = (this.judgeA + this.judgeB) * JUDGE_UNIT * 1000;
+    return `${ms >= 0 ? '+' : '−'}${Math.abs(ms).toFixed(1)}ms`;
   }
 
   private offsetText() {

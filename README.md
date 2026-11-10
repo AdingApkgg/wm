@@ -34,7 +34,21 @@ press <kbd>O</kbd>; bundled demo charts live in `apps/web/public/songs`. <kbd>Ta
 online catalogue.
 
 Controls: <kbd>Q W E</kbd> / <kbd>A D</kbd> / <kbd>Z X C</kbd> for the eight buttons, drag for slides,
-<kbd>Esc</kbd> to pause, <kbd>K</kbd> to calibrate the offset.
+<kbd>Esc</kbd> to pause, <kbd>K</kbd> to calibrate the offset. <kbd>-</kbd>/<kbd>=</kbd> shift the
+whole timeline, <kbd>[</kbd> <kbd>]</kbd> and <kbd>,</kbd> <kbd>.</kbd> tune judgment A and B.
+
+## Judgment tuning (A / B)
+
+Two per-player alignment values in the arcade's own units (0.1 steps, 0.5 ms each, ±2.0 = ±10 ms),
+shown on the ready card, kept in `localStorage`:
+
+- **A** moves the notes *and* the instant they are judged against — the whole field drifts later
+  together, so note-to-note spacing stays exact.
+- **B** moves only the judged instant, so the notes stay where they are drawn.
+
+Neither is a window size: they align <em>when</em> the game listens, which is how the cabinet's
+K/D/A keys work. Both shift by the same amount late, so the total on the ready card is the sum —
+move A to fix a systematic lag, then B to correct the rest without moving the picture.
 
 ## Routes
 
