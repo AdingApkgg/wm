@@ -26,7 +26,8 @@ without a browser (`packages/gameplay/test/session.test.ts`).
 bun install
 bun run dev          # http://localhost:3000
 bun run typecheck    # tsc -b across all projects
-bun test packages    # judgment tests
+bun run test         # gameplay, audio loading and web source/preferences tests
+bun run test:hud     # isolated Chromium HUD checks (requires Chromium)
 ```
 
 Charts are `.adx` packages (`maidata.txt`, `track.mp3`, `bg.*`). Drop one onto the selection screen or
@@ -66,6 +67,25 @@ The game stays one long-lived instance — `apps/web/src/routes.tsx` only maps t
 `Game.applyRoute()` and back through an injected navigator. In-run phases (ready → playing → paused)
 are internal: the URL names the song, not the phase, so refreshing never drops you into a half-judged
 run. `?song=<folder>` and `?adx=<url>` are kept as legacy deep links and rewritten to `/play/...`.
+
+## Online loading and playfield
+
+Online songs report chart/audio preparation separately. A failed load offers **Retry** and **Back**;
+a pending load can be cancelled. Leaving the page invalidates late results instead of pulling the
+player back into a ready screen. Catalogue/chart requests and audio preparation have a 15-second
+deadline each. Audio still falls back to media streaming when the source does not allow CORS.
+
+**画面设置** on the ready card adjusts background brightness (0–40%), the judgment ring/points, and
+extra hit rings. These display-only preferences persist in `localStorage.wmai_scene`; input geometry
+and judgment windows do not change. Background images composite below the opaque note canvas and
+never taint it. Hit rings fire on actual successful judgments, not scheduled chart times; MISS only
+shows its label. Reduced-motion users get a short fade. The engine's preview-timed hit effects are
+disabled during gameplay to avoid showing false hits on untouched notes.
+
+Browser integration checks live in `apps/web/test/game.browser.js` (an async Playwright page
+function, run against the dev server on port 3100). They cover retry, cancelled/stale results,
+A-tuning alignment, catalogue refresh ordering/errors, import completion, scene shortcut isolation,
+and preference persistence.
 
 ## Production
 

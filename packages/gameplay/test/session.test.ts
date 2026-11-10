@@ -84,6 +84,21 @@ describe('tap judging', () => {
   });
 });
 
+test('a missed slide head leaves its independently judged track visible', () => {
+  const { s } = session(build([slide(8)]));
+  const consumed: string[] = [];
+  s.options.hooks = {
+    onConsume: (n, headOnly) => consumed.push(`${n.kind}:${headOnly ? 'head' : 'whole'}`),
+  };
+  s.advance(2.16, 0.016);
+  expect(s.counts.miss).toBe(1);
+  expect(consumed).toEqual(['slide-head:head']);
+  expect(s.settled).toBe(false);
+  s.advance(3.6, 0.016);
+  expect(consumed).toEqual(['slide-head:head', 'slide:whole']);
+  expect(s.counts.miss).toBe(2);
+});
+
 describe('hold judgement', () => {
   /* four beats long: two seconds of body */
   const hold = (): Partial<MceNote>[] => [

@@ -2,6 +2,8 @@ import { getAudioContextOutputTime } from '@wmai/chart-engine/core/audio/audioCl
 
 /** Scheduling lead-in: enough to survive a resume() without starting late. */
 const START_LEAD = 0.1;
+/** One deadline for fetch, body reading, decoding and media readiness combined. */
+const LOAD_TIMEOUT_MS = 15_000;
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -17,6 +19,7 @@ export class AudioEngine {
   private _lastTime = 0;
   /** master gain — everything plays through it, so volume/mute is one node */
   private gain: GainNode | null = null;
+  private loadController: AbortController | null = null;
 
   async init() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -28,30 +31,90 @@ export class AudioEngine {
   get volume(): number { return this.gain?.gain.value ?? 1; }
   set volume(v: number) { if (this.gain) this.gain.gain.value = Math.max(0, Math.min(1, v)); }
 
-  async loadTrack(url: string) {
+  async loadTrack(url: string, signal?: AbortSignal): Promise<void> {
     if (!this.ctx) return;
+    signal?.throwIfAborted();
+    this.loadController?.abort(new DOMException('Superseded by a newer track', 'AbortError'));
+    const controller = new AbortController();
+    this.loadController = controller;
+    const pending = controller.signal;
+    const forwardAbort = () => controller.abort(signal!.reason);
+    signal?.addEventListener('abort', forwardAbort, { once: true });
+    const timeout = setTimeout(() => {
+      controller.abort(new DOMException('Audio load timed out', 'TimeoutError'));
+    }, LOAD_TIMEOUT_MS);
+    let onAbort!: () => void;
+    const cancelled = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(pending.reason);
+      pending.addEventListener('abort', onAbort, { once: true });
+    });
     this.stop();
     this.buffer = null;
     this.dropMedia();
+    const load = async () => {
+      try {
+        /* same-origin blobs and CORS-friendly hosts decode into memory for sample-accurate seeking */
+        const res = await fetch(url, { signal: pending });
+        pending.throwIfAborted();
+        if (!res.ok) throw new Error(`${res.status}`);
+        const data = await res.arrayBuffer();
+        pending.throwIfAborted();
+        const buffer = await this.ctx!.decodeAudioData(data);
+        pending.throwIfAborted();
+        this.buffer = buffer;
+      } catch (error) {
+        pending.throwIfAborted();
+        if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) throw error;
+        /* a cross-origin host without `Access-Control-Allow-Origin` is still playable as a stream */
+        await this.loadMedia(url, pending);
+      }
+    };
     try {
-      /* same-origin blobs and CORS-friendly hosts decode into memory for sample-accurate seeking */
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${res.status}`);
-      this.buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
-    } catch {
-      /* a cross-origin host without `Access-Control-Allow-Origin` is still playable as a stream */
-      await this.loadMedia(url);
+      // Decoding cannot be aborted, and a dependency may ignore the signal: still settle promptly.
+      await Promise.race([load(), cancelled]);
+    } catch (error) {
+      // canplay and cancellation can arrive in the same turn; only clean up our own track.
+      if (this.loadController === controller) {
+        this.buffer = null;
+        this.dropMedia();
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', forwardAbort);
+      pending.removeEventListener('abort', onAbort);
+      if (this.loadController === controller) this.loadController = null;
     }
   }
 
-  private loadMedia(url: string): Promise<void> {
+  private loadMedia(url: string, signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
       const el = new Audio();
+      const cleanup = () => {
+        el.removeEventListener('canplay', onReady);
+        el.removeEventListener('error', onError);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const fail = (error: unknown) => {
+        cleanup();
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+        reject(error);
+      };
+      const onReady = () => {
+        cleanup();
+        this.media = el;
+        resolve();
+      };
+      const onError = () => fail(new Error(`audio: ${url}`));
+      const onAbort = () => fail(signal.reason);
+      el.addEventListener('canplay', onReady);
+      el.addEventListener('error', onError);
+      signal.addEventListener('abort', onAbort, { once: true });
       el.preload = 'auto';
       el.src = url;
-      el.addEventListener('canplay', () => resolve(), { once: true });
-      el.addEventListener('error', () => reject(new Error(`audio: ${url}`)), { once: true });
-      this.media = el;
     });
   }
 

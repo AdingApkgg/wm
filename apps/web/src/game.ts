@@ -15,10 +15,12 @@ import {
   type Difficulty,
   type HitSound,
   type JudgeSession,
+  type Judgment,
   type Layout,
   type Playable,
   JudgeSession as Session,
   areaCenter,
+  buttonPos,
   buildPlayables,
   chartTiming,
   isWifi,
@@ -28,6 +30,7 @@ import {
 } from '@wmai/gameplay';
 import { TimingTimeline } from '@wmai/chart-engine/core/timing/TimingTimeline';
 import { Hud } from './hud';
+import { type SceneSettings, scenePreferences } from './scene';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -57,7 +60,7 @@ const COUNT_IN = 3;
 
 const CALIB_INTERVAL = 0.5;
 
-type State = 'loading' | 'select' | 'online' | 'ready' | 'playing' | 'paused' | 'countdown' | 'result' | 'calibrate';
+type State = 'loading' | 'load-error' | 'importing' | 'select' | 'online' | 'ready' | 'playing' | 'paused' | 'countdown' | 'result' | 'calibrate';
 
 /**
  * The screens the URL owns. Phases inside a run (ready → playing → paused → result) are not routes
@@ -90,7 +93,7 @@ interface Entry {
   artist: string;
   levels: Record<number, string>;
   cover?: string;
-  load(): Promise<AdxSong>;
+  load(signal?: AbortSignal): Promise<AdxSong>;
 }
 
 export class Game {
@@ -117,11 +120,18 @@ export class Game {
   private selIdx = 0;
   private entryId = '';
   private current: AdxSong | null = null;
+  private loadController: AbortController | null = null;
+  private loadingId = '';
+  private loadingStage = '正在读取谱面';
+  private loadError = '';
+  private loadReturn: 'select' | 'online' = 'select';
   private scores = new Map<string, ScoreRecord>();
   private newRecord = false;
   private pausedAt = 0;
   private countUntil = 0;
   private catalog: Catalog | null = null;
+  private catalogVersion = 0;
+  private importVersion = 0;
   private online: CatalogEntry[] = [];
   private onlineSel = 0;
   private onlineInput: HTMLInputElement | null = null;
@@ -130,6 +140,8 @@ export class Game {
 
   private state: State = 'loading';
   private speed = SP_DEF;
+  private scene = scenePreferences(null);
+  private sceneOpen = false;
   private offset = 0;
   /** judgment tuning, in 0.1 ms steps: A moves the notes and the judged instant, B only the instant */
   private judgeA = 0;
@@ -156,6 +168,10 @@ export class Game {
     this.renderer.setPreviewOverlays(false);   // BPM / beat / counters belong to the previewer
 
     this.loadPrefs();
+    this.applyScene();
+    // Preview FX run on chart time, not on real judgments; the HUD owns live hit feedback.
+    this.renderer.setShowHitEffect(false);
+    this.renderer.setShowFireworks(false);
     this.input.init(this.canvas, () => this.layout());
     this.initSerial();
     await this.audio.init();
@@ -168,16 +184,16 @@ export class Game {
     await this.refreshLibrary();
     /* the router picked a screen while we were still loading; honour it now that we are ready */
     this.booted = true;
-    await this.enter(this.route);
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
     this.bindKeys();
     this.canvas.addEventListener('click', () => this.click());
 
-    this.showCard();
     const loop = () => { this.frame(); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
+    // Deep-link loading must not block Escape/cancel or resize handling.
+    await this.enter(this.route);
   }
 
   /* ──────── hand console ──────── */
@@ -237,6 +253,12 @@ export class Game {
   }
 
   private async enter(s: Screen) {
+    this.loadController?.abort();
+    this.loadController = null;
+    this.sceneOpen = false;
+    this.catalogVersion++;
+    this.importVersion++;
+    this.hud.clearFeedback();
     switch (s.name) {
       case 'select':
         this.audio.stop();
@@ -264,29 +286,50 @@ export class Game {
 
   /** Load an entry by id; a link that names the song already loaded just re-arms it. */
   private async openSong(id: string) {
-    if (this.entryId === id && this.set) {
+    if (this.entryId === id && this.current && this.set) {
       this.state = 'ready';
       this.showCard();
       return;
     }
+    const controller = new AbortController();
+    this.loadController = controller;
+    const { signal } = controller;
+    if (this.state === 'online' || this.state === 'select') this.loadReturn = this.state;
+    this.loadingId = id;
+    this.loadingStage = id.startsWith('adxdl:') ? '正在查找在线谱面' : '正在读取谱面';
+    this.loadError = '';
+    // Audio preparation replaces the old track; it can no longer be re-armed from memory.
+    this.entryId = '';
+    this.audio.stop();
     this.state = 'loading';
-    this.hud.showCard('<h1>载入中</h1>');
+    this.showCard();
+    let song: AdxSong | null = null;
     try {
-      if (id.startsWith('url:')) await this.play(await readAdxUrl(id.slice(4)), id);
+      if (id.startsWith('url:')) song = await readAdxUrl(id.slice(4), signal);
       else {
         const entry = this.entries.find((e) => e.id === id);
-        const online = entry ? null : await this.onlineById(id);
-        if (entry) await this.play(await entry.load(), id);
-        else if (online) await this.play(await fetchEntrySong(online), id);
-        else if (id.startsWith('builtin:')) await this.loadFolder(id.slice(8));
+        const online = entry ? null : await this.onlineById(id, signal);
+        signal.throwIfAborted();
+        if (entry) song = await entry.load(signal);
+        else if (online) {
+          this.loadingStage = '正在下载谱面';
+          this.showCard();
+          song = await fetchEntrySong(online, signal);
+        } else if (id.startsWith('builtin:')) song = await this.loadFolder(id.slice(8), signal);
         else throw new Error('没有这首曲子');
       }
+      signal.throwIfAborted();
+      await this.play(song, id, signal);
+      song = null; // adopted by play(); only rejected/stale packages are released here
     } catch (err) {
-      this.state = 'select';
-      this.hud.showCard(`<h1>载入失败</h1><h2>${escapeHtml((err as Error).message)}</h2>`);
-      return;
+      song?.release();
+      if (signal.aborted) return;
+      this.loadError = (err as Error).message || '网络连接失败';
+      this.state = 'load-error';
+    } finally {
+      if (this.loadController === controller) this.loadController = null;
     }
-    this.showCard();
+    if (!signal.aborted) this.showCard();
   }
 
   private resize() {
@@ -304,6 +347,10 @@ export class Game {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
+      if (this.sceneOpen) {
+        if (e.code === 'Escape') { this.sceneOpen = false; this.showCard(); e.preventDefault(); }
+        return;
+      }
       if (e.code === 'KeyO') { this.filePicker.click(); return; }
       if (e.code === 'KeyP') { void this.toggleSerial(); return; }
       if (e.code === 'KeyB' && this.state === 'ready') {
@@ -315,6 +362,11 @@ export class Game {
       if (this.state === 'calibrate') {
         if (e.code === 'Enter') this.applyCalibration();
         else if (e.code === 'Escape') this.endCalibration();
+        return;
+      }
+      if (this.state === 'loading' || this.state === 'load-error') {
+        if (e.code === 'Escape') this.go({ name: this.loadReturn });
+        else if (this.state === 'load-error' && e.code === 'Enter') void this.openSong(this.loadingId);
         return;
       }
       if (this.state === 'online') return;   // its own input owns the keyboard
@@ -341,7 +393,11 @@ export class Game {
       }
       if (this.state === 'result' && e.code === 'KeyR') { this.start(); return; }
       if (e.code === 'Space') { this.click(); return; }
-      if (this.state === 'ready' && e.code === 'Escape') { this.go({ name: 'select' }); return; }
+      if (this.state === 'ready' && e.code === 'Escape') {
+        if (this.sceneOpen) { this.sceneOpen = false; this.showCard(); }
+        else this.go({ name: 'select' });
+        return;
+      }
       if (this.state !== 'ready') return;
       if (e.code === 'ArrowUp') this.cycleDiff(1);
       else if (e.code === 'ArrowDown') this.cycleDiff(-1);
@@ -360,7 +416,7 @@ export class Game {
   }
 
   private click() {
-    if (this.state === 'ready') this.start();
+    if (this.state === 'ready' && !this.sceneOpen) this.start();
     else if (this.state === 'result') this.go({ name: 'select' });
   }
 
@@ -371,16 +427,21 @@ export class Game {
   private act(a: string) {
     switch (a) {
       case 'backdrop':
-        if (this.state === 'ready') this.start();
+        if (this.state === 'ready' && !this.sceneOpen) this.start();
         else if (this.state === 'result' || this.state === 'paused') this.quit();
         return;
       case 'pause': if (this.state === 'playing') this.pause(); return;
       case 'start': if (this.state === 'ready') this.start(); return;
       case 'restart': this.start(); return;
       case 'resume': if (this.state === 'paused') this.resume(); return;
+      case 'retryload': if (this.state === 'load-error') void this.openSong(this.loadingId); return;
       case 'back':
+        if (this.state === 'loading' || this.state === 'load-error') this.go({ name: this.loadReturn });
+        else this.quit();
+        return;
       case 'quit': this.quit(); return;
       case 'online': this.go({ name: 'online' }); return;
+      case 'catalogrefresh': if (this.state === 'online') void this.refreshCatalog(); return;
       case 'import': this.filePicker.click(); return;
       case 'diffup': this.cycleDiff(1); this.showCard(); return;
       case 'diffdn': this.cycleDiff(-1); this.showCard(); return;
@@ -392,6 +453,8 @@ export class Game {
         this.changeJudge(a[1] === 'a' ? dir : 0, a[1] === 'b' ? dir : 0);
         return;
       }
+      case 'scene': if (this.state === 'ready') { this.sceneOpen = true; this.showCard(); } return;
+      case 'sceneclose': this.sceneOpen = false; this.showCard(); return;
       case 'calib': this.startCalibration(); return;
       case 'calapply': this.applyCalibration(); return;
       case 'calcancel': this.endCalibration(); return;
@@ -426,6 +489,8 @@ export class Game {
       this.judgeB = clampStep(ab[1]);
       this.serialWanted = localStorage.getItem('wmai_serial') === '1';
       this.input.panelButtons = localStorage.getItem('wmai_panelkeys') !== '0';
+      try { this.scene = scenePreferences(JSON.parse(localStorage.getItem('wmai_scene') ?? 'null')); }
+      catch { this.scene = scenePreferences(null); }
     } catch { /* private mode */ }
   }
 
@@ -441,6 +506,21 @@ export class Game {
     this.save('wmai_judgeab', `${this.judgeA},${this.judgeB}`);
     if (this.judge) this.judge.lateSec = this.shiftB;
     this.showCard();
+  }
+
+  get sceneSettings(): SceneSettings { return { ...this.scene }; }
+
+  setSceneSettings(value: unknown) {
+    this.scene = scenePreferences(value);
+    this.save('wmai_scene', JSON.stringify(this.scene));
+    this.applyScene();
+    if (this.state === 'ready') this.renderer.renderEmptyStage();
+  }
+
+  private applyScene() {
+    this.renderer.setJudgmentLineDesign(this.scene.line);
+    this.hud.setBackgroundBrightness(this.scene.brightness);
+    this.hud.setFeedback(this.scene.feedback);
   }
 
   private changeSpeed(d: number) {
@@ -469,30 +549,34 @@ export class Game {
 
   /* ──────── songs ──────── */
 
-  private async loadChart(maidata: string, trackUrl: string, bgUrl?: string) {
-    this.set = parseMaidata(maidata);
-    if (!this.set.difficulties.length) throw new Error('no charts in this package');
-    this.diffIdx = this.set.difficulties.length - 1;
-    this.notes = this.diff.notes;
-    this.hud.setBackground(bgUrl ?? null);
-    await this.audio.loadTrack(trackUrl);
-  }
-
   /** The unpacked fixtures under public/songs — the built-in demo and the test charts. */
-  private async loadFolder(dir: string) {
-    const res = await fetch(`/songs/${dir}/maidata.txt`);
+  private async loadFolder(dir: string, signal?: AbortSignal): Promise<AdxSong> {
+    const res = await fetch(`/songs/${dir}/maidata.txt`, { signal });
     if (!res.ok) throw new Error(`/songs/${dir}: ${res.status}`);
-    await this.loadChart(await res.text(), `/songs/${dir}/track.mp3`);
-    this.entryId = `builtin:${dir}`;
-    this.state = 'ready';
+    return { name: dir, maidata: await res.text(), trackUrl: `/songs/${dir}/track.mp3`, release() {} };
   }
 
-  /** Adopt a song: release the previous package's object URLs, then load it. */
-  private async play(song: AdxSong, id: string) {
+  /** Adopt only after both parsing and audio succeed; stale/failed loads cannot re-arm a song. */
+  private async play(song: AdxSong, id: string, signal: AbortSignal) {
+    const set = parseMaidata(song.maidata);
+    if (!set.difficulties.length) throw new Error('谱面中没有可解析的难度，请检查 maidata.txt');
+    signal.throwIfAborted();
+    this.loadingStage = '谱面已就绪，正在准备音频';
+    this.showCard();
+    await this.audio.loadTrack(song.trackUrl, signal);
+    signal.throwIfAborted();
     this.current?.release();
     this.current = song;
     this.entryId = id;
-    await this.loadChart(song.maidata, song.trackUrl, song.bgUrl);
+    this.set = set;
+    this.diffIdx = set.difficulties.length - 1;
+    this.notes = this.diff.notes;
+    this.judge = null;
+    this.hud.setBackground(song.bgUrl ?? null);
+    this.hud.setCombo(0);
+    this.hud.setScore('');
+    this.renderer.setIsPlaying(false);
+    this.renderer.renderEmptyStage();
     this.state = 'ready';
   }
 
@@ -503,8 +587,9 @@ export class Game {
     this.entries = [
       {
         id: 'builtin:demo', title: 'ウミユリ海底譚', artist: 'n-buna (内置)', levels: { 5: '13.4' },
-        load: async () => {
-          const res = await fetch('/songs/demo/maidata.txt');
+        load: async (signal) => {
+          const res = await fetch('/songs/demo/maidata.txt', { signal });
+          if (!res.ok) throw new Error(`内置谱面：HTTP ${res.status}`);
           return {
             name: 'demo', maidata: await res.text(),
             trackUrl: '/songs/demo/track.mp3', release() { /* static asset */ },
@@ -551,9 +636,14 @@ export class Game {
   async openFiles(files: File[]) {
     const packages = files.filter((f) => /\.(adx|zip)$/i.test(f.name));
     if (!packages.length) return;
+    this.loadController?.abort();
+    this.loadController = null;
+    this.catalogVersion++;
     this.audio.stop();
-    const back = this.state;
-    this.state = 'loading';
+    const version = ++this.importVersion;
+    const back = this.state === 'loading' || this.state === 'load-error' || this.state === 'importing'
+      ? 'select' : this.state;
+    this.state = 'importing';
     this.hud.showCard(`<h1>导入中</h1><h2>${packages.length} 个谱面包</h2>`);
     let added = 0;
     for (const file of packages) {
@@ -576,18 +666,27 @@ export class Game {
       }
     }
     await this.refreshLibrary();
+    if (version !== this.importVersion || this.state !== 'importing') return;
     this.selIdx = added ? 1 : this.selIdx;   // newest import sits right after the built-in
-    if (added || back === 'select') this.go({ name: 'select' });
+    if (added || back === 'select') {
+      // A navigation to the current URL does not remount the route effect.
+      if (this.route.name === 'select') { this.state = 'select'; this.showCard(); }
+      else this.go({ name: 'select' });
+    } else if (back === 'online') await this.openOnline();
     else { this.state = back; this.showCard(); }
   }
 
   /* ──────── online catalogue ──────── */
 
   /** An `adxdl:` link names a catalogue entry, which need not be in the current 60-row search. */
-  private async onlineById(id: string): Promise<CatalogEntry | null> {
+  private async onlineById(id: string, signal?: AbortSignal): Promise<CatalogEntry | null> {
     if (!id.startsWith('adxdl:')) return null;
     if (!this.catalog) {
-      try { this.catalog = await loadCatalog(); }
+      try {
+        const catalog = await loadCatalog();
+        signal?.throwIfAborted();
+        this.catalog = catalog;
+      }
       catch (err) { throw new Error(`目录载入失败：${(err as Error).message}`); }
     }
     const key = id.slice('adxdl:'.length);
@@ -595,15 +694,18 @@ export class Game {
   }
 
   private async openOnline() {
+    const version = ++this.catalogVersion;
     this.state = 'online';
     this.onlineSel = 0;
     this.showOnline('载入目录…');
     try {
-      this.catalog = await loadCatalog();
-      this.online = searchCatalog(this.catalog.entries, '');
+      const catalog = await loadCatalog();
+      if (version !== this.catalogVersion || this.state !== 'online') return;
+      this.catalog = catalog;
+      this.online = searchCatalog(catalog.entries, '');
       this.showOnline();
     } catch (err) {
-      this.showOnline(`目录载入失败：${(err as Error).message}`);
+      if (version === this.catalogVersion && this.state === 'online') this.showOnline(`目录载入失败：${(err as Error).message}`);
     }
   }
 
@@ -618,7 +720,7 @@ export class Game {
       <div class="wmai-attr">谱面数据来自 <a href="https://adxdls.saop.cc" target="_blank" rel="noreferrer">ADX 谱面资源</a>，CC BY 4.0；音频与曲绘由其服务器直接提供</div>`);
     const input = card?.querySelector<HTMLInputElement>('.wmai-search') ?? null;
     this.onlineInput = input;
-    this.hud.setActions([{ label: '返回', act: 'back' }]);
+    this.hud.setActions([{ label: '刷新目录', act: 'catalogrefresh' }, { label: '返回', act: 'back' }]);
     if (!input) return;
     input.addEventListener('input', () => {
       if (!this.catalog) return;
@@ -638,7 +740,7 @@ export class Game {
       this.renderOnlineList();
     });
     input.focus();
-    if (this.catalog) this.renderOnlineList();
+    if (this.catalog && !notice) this.renderOnlineList();
   }
 
   private renderOnlineList() {
@@ -659,13 +761,16 @@ export class Game {
   }
 
   private async refreshCatalog() {
+    const version = ++this.catalogVersion;
     this.showOnline('刷新目录…');
     try {
-      this.catalog = await loadCatalog(true);
-      this.online = searchCatalog(this.catalog.entries, '');
+      const catalog = await loadCatalog(true);
+      if (version !== this.catalogVersion || this.state !== 'online') return;
+      this.catalog = catalog;
+      this.online = searchCatalog(catalog.entries, '');
       this.showOnline();
     } catch (err) {
-      this.showOnline(`刷新失败：${(err as Error).message}`);
+      if (version === this.catalogVersion && this.state === 'online') this.showOnline(`刷新失败：${(err as Error).message}`);
     }
   }
 
@@ -727,6 +832,11 @@ export class Game {
   /* ──────── run control ──────── */
 
   private start() {
+    this.sceneOpen = false;
+    this.hud.clearFeedback();
+    this.lastFrame = 0;
+    this.input.flushButtons();
+    this.input.flushAreas();
     this.state = 'playing';
     this.endTimer = 0;
     this.consumed = new WeakSet();
@@ -775,6 +885,7 @@ export class Game {
     this.pausedAt = this.audio.pause();
     this.held.clear();
     this.state = 'paused';
+    this.hud.clearFeedback();
     this.hud.setCombo(0);
     this.showCard();
   }
@@ -833,7 +944,7 @@ export class Game {
     if (this.state === 'ready' && serial.status === 'on') {
       /* the console readout is live; the rest of the card only redraws on changes */
       const now = performance.now();
-      if (now - this.panelTick > 500) { this.panelTick = now; this.showCard(); }
+      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen) this.showCard(); }
       return;
     }
     if (this.state === 'countdown') {
@@ -851,7 +962,7 @@ export class Game {
     const dt = Math.min(0.1, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
     const raw = this.audio.currentTime;
-    const t = raw - this.offset;
+    const t = raw - this.offset - this.shiftA;
 
     for (const p of this.input.flushButtons()) judge.pressButton(p.value, t - (now - p.at) / 1000);
     for (const p of this.input.flushAreas()) judge.pressArea(p.value, t - (now - p.at) / 1000);
@@ -876,17 +987,15 @@ export class Game {
     this.renderer.renderFrame(chart, timeline.beatFromMs(timing.toMs(t)), 4);
   }
 
-  private showJudgment(j: string, n: Playable, early: boolean, _absD: number) {
+  private showJudgment(j: Judgment, n: Playable, early: boolean, _absD: number) {
     const L = this.layout();
-    const p = n.area
-      ? areaCenter(n.area, L)
-      : {
-          x: L.cx + Math.cos((-5 / 8 + n.button / 4) * Math.PI) * L.radius * 0.74,
-          y: L.cy + Math.sin((-5 / 8 + n.button / 4) * Math.PI) * L.radius * 0.74,
-        };
+    const hit = n.kind === 'slide' && n.slideSegs?.length
+      ? pointAlongPath(1, n.slideSegs, L)
+      : n.area ? areaCenter(n.area, L) : buttonPos(n.button, L);
+    const p = n.area ? hit : { x: L.cx + (hit.x - L.cx) * 0.74, y: L.cy + (hit.y - L.cy) * 0.74 };
     const name = j === 'critical' ? 'CRITICAL' : j.toUpperCase();
-    const sfx = j !== 'miss' && j !== 'critical' ? (early ? ' FAST' : ' LATE') : '';
-    this.hud.flashJudgment(name + sfx, j as never, p.x, p.y);
+    const detail = j !== 'miss' && j !== 'critical' ? (early ? ' FAST' : ' LATE') : '';
+    this.hud.flashJudgment(name + detail, j, p.x, p.y, hit);
   }
 
   /* ──────── offset calibration ──────── */
@@ -968,8 +1077,20 @@ export class Game {
   }
 
   private drawCard() {
+    if (this.state === 'loading' || this.state === 'load-error') {
+      const failed = this.state === 'load-error';
+      this.hud.showCard(`<h1>${failed ? '载入失败' : '载入中'}</h1>
+        <h2>${escapeHtml(failed ? this.loadError : this.loadingStage)}</h2>
+        <div class="hint">${failed ? '检查网络后重试，或返回选择其他谱面。' : '可以取消；退出后不会自动开始游玩。'}</div>`);
+      this.hud.setActions([
+        ...(failed ? [{ label: '重试', act: 'retryload', pri: true }] : []),
+        { label: failed ? '返回' : '取消', act: 'back' },
+      ]);
+      return;
+    }
     if (this.state === 'select') return this.showSelect();
     if (this.state === 'ready') {
+      if (this.sceneOpen) { this.showSceneSettings(); return; }
       const d = this.diff;
       const best = this.scores.get(`${this.entryId}/${d.index}`);
       this.hud.showCard(`
@@ -987,6 +1108,7 @@ export class Game {
         { label: '流速 +', act: 'spup' }, { label: '流速 −', act: 'spdn' },
         { label: '判A +', act: 'jaup' }, { label: '判A −', act: 'jadn' },
         { label: '判B +', act: 'jbup' }, { label: '判B −', act: 'jbdn' },
+        { label: '画面设置', act: 'scene' },
         { label: '校准', act: 'calib' }, { label: '返回', act: 'back' },
       ]);
       return;
@@ -1027,6 +1149,40 @@ export class Game {
       return;
     }
     this.hud.showCard(null);
+  }
+
+  private showSceneSettings() {
+    const { brightness, line, feedback } = this.scene;
+    const card = this.hud.showCard(`<h1>画面设置</h1><h2>只改变显示，不改变判定或感应区域</h2>
+      <div class="wmai-settings">
+        <label class="wmai-setting">背景亮度 <output>${brightness}%</output>
+          <input aria-label="背景亮度" type="range" min="0" max="40" step="1" value="${brightness}">
+        </label>
+        <label class="wmai-setting">判定线
+          <select aria-label="判定线">
+            <option value="simple"${line === 'simple' ? ' selected' : ''}>圆环与判定点</option>
+            <option value="noLine"${line === 'noLine' ? ' selected' : ''}>仅判定点</option>
+            <option value="blind"${line === 'blind' ? ' selected' : ''}>隐藏</option>
+          </select>
+        </label>
+        <label class="wmai-setting"><input aria-label="击中闪圈" type="checkbox"${feedback ? ' checked' : ''}> 击中闪圈</label>
+      </div>`);
+    card?.querySelector<HTMLInputElement>('input[type="range"]')?.addEventListener('input', (e) => {
+      const brightness = Number((e.target as HTMLInputElement).value);
+      this.setSceneSettings({ ...this.scene, brightness });
+      const out = card.querySelector('output');
+      if (out) out.textContent = `${this.scene.brightness}%`;
+    });
+    card?.querySelector<HTMLSelectElement>('select')?.addEventListener('change', (e) => {
+      this.setSceneSettings({ ...this.scene, line: (e.target as HTMLSelectElement).value });
+    });
+    card?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.addEventListener('change', (e) => {
+      this.setSceneSettings({ ...this.scene, feedback: (e.target as HTMLInputElement).checked });
+    });
+    card?.querySelectorAll('input,select').forEach((el) => el.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).code !== 'Escape') e.stopPropagation();
+    }));
+    this.hud.setActions([{ label: '完成', act: 'sceneclose', pri: true }]);
   }
 
   private showSelect() {

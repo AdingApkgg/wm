@@ -13,6 +13,39 @@ import { meta } from '../storage';
 /** The catalogue is published in the project's repo, which serves it with CORS and gzip (~670 KB). */
 const CATALOG_URL = 'https://raw.githubusercontent.com/AdingApkgg/adx-dl/main/data/catalog/index.json';
 const CACHE_KEY = 'adxdl-catalog';
+const REQUEST_TIMEOUT_MS = 15_000;
+let catalogRequest = 0;
+
+/** Keep the deadline active through body consumption, not just until headers arrive. */
+async function fetchText(url: string, label: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal!.reason);
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException(`${label}: request timed out`, 'TimeoutError'));
+  }, REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`${label}: HTTP ${res.status}`);
+    const text = await res.text();
+    controller.signal.throwIfAborted();
+    if (!text.trim()) throw new Error(`${label}: empty response`);
+    // Sniff the document, not the MIME type: some hosts mislabel legitimate chart text.
+    const start = text.trimStart().replace(/^(?:<!--[\s\S]*?-->\s*)+/, '');
+    if (/^<(?:!doctype\s+html\b|\/?[a-z][a-z0-9]*(?:\s|\/?>))/i.test(start)) {
+      throw new Error(`${label}: received HTML instead of data (check the source URL)`);
+    }
+    return text;
+  } catch (error) {
+    // Fetch implementations may turn a custom abort reason into a generic AbortError.
+    if (controller.signal.aborted) throw controller.signal.reason;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
 
 export interface CatalogDifficulty {
   slot: number;
@@ -58,16 +91,24 @@ export async function loadCatalog(force = false): Promise<Catalog> {
     const cached = await meta.get<Catalog>(CACHE_KEY).catch(() => undefined);
     if (cached?.entries?.length) return cached;
   }
-  const res = await fetch(CATALOG_URL);
-  if (!res.ok) throw new Error(`catalog: ${res.status}`);
-  const raw = (await res.json()) as RawCatalog;
+  const request = ++catalogRequest;
+  const text = await fetchText(CATALOG_URL, 'catalog');
+  let raw: RawCatalog;
+  try {
+    raw = JSON.parse(text.trim()) as RawCatalog;
+  } catch {
+    throw new Error('catalog: invalid JSON response');
+  }
+  if (!raw || !Array.isArray(raw.entries)) throw new Error('catalog: invalid entries in response');
   const catalog: Catalog = {
     generatedAt: raw.generated_at,
     attribution: raw.attribution,
     source: raw.source,
     entries: raw.entries.filter((e) => e.files?.maidata && e.files?.audio),
   };
-  await meta.set(CACHE_KEY, catalog).catch(() => { /* storage denied — keep it in memory */ });
+  if (request === catalogRequest) {
+    await meta.set(CACHE_KEY, catalog).catch(() => { /* storage denied — keep it in memory */ });
+  }
   return catalog;
 }
 
@@ -97,12 +138,11 @@ export function searchCatalog(entries: CatalogEntry[], query: string, limit = 60
  * Turn a catalogue entry into something playable. Only the chart text is downloaded — the audio and
  * artwork stay as remote URLs, which the audio engine and HUD already accept.
  */
-export async function fetchEntrySong(entry: CatalogEntry): Promise<AdxSong> {
-  const res = await fetch(entry.files.maidata);
-  if (!res.ok) throw new Error(`${entry.title}: maidata ${res.status}`);
+export async function fetchEntrySong(entry: CatalogEntry, signal?: AbortSignal): Promise<AdxSong> {
+  const maidata = await fetchText(entry.files.maidata, `${entry.title}: maidata`, signal);
   return {
     name: entry.title,
-    maidata: await res.text(),
+    maidata,
     trackUrl: entry.files.audio,
     bgUrl: entry.media?.cover_webp || entry.files.background || undefined,
     release() { /* nothing local to free */ },

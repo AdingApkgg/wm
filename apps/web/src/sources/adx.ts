@@ -60,8 +60,8 @@ export async function readAdxFile(file: File): Promise<AdxSong> {
   return readAdx(await file.arrayBuffer(), file.name.replace(/\.(adx\.)?zip$/i, '').replace(/\.adx$/i, ''));
 }
 
-export async function readAdxUrl(url: string): Promise<AdxSong> {
-  const res = await fetch(url);
+export async function readAdxUrl(url: string, signal?: AbortSignal): Promise<AdxSong> {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const name = decodeURIComponent(url.split('/').pop() ?? 'song').replace(/\.(adx\.)?zip$/i, '');
   return readAdx(await res.arrayBuffer(), name);

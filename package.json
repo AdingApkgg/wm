@@ -9,7 +9,8 @@
     "build": "bun run --cwd apps/web build",
     "preview": "bun run --cwd apps/web preview",
     "typecheck": "tsc -b",
-    "test": "bun test packages"
+    "test": "bun test packages apps/web/test",
+    "test:hud": "node --test apps/web/test/hud.browser.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

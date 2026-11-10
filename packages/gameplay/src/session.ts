@@ -300,7 +300,7 @@ export class JudgeSession {
     const n = a.n;
 
     /* the star head is the one thing that keeps running after its own judgment */
-    this.hooks.onConsume?.(n, n.kind === 'slide-head' && j !== 'miss');
+    this.hooks.onConsume?.(n, n.kind === 'slide-head');
 
     this.counts[j]++;
     const w = n.isBreak ? NW.break : weightOf(n);

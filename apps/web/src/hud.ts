@@ -9,11 +9,15 @@ const CSS = `
   font-family:"SF Pro Display","Helvetica Neue",system-ui,"PingFang SC",sans-serif; color:#eef;
   overscroll-behavior:none; -webkit-tap-highlight-color:transparent; touch-action:manipulation;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-.wmai-field { position:relative; width:min(100vw,100dvh); height:min(100vw,100dvh); }
-.wmai-field canvas { width:100%; height:100%; display:block; touch-action:none; }
-.wmai-bg { position:absolute; inset:0; background-size:cover; background-position:center;
-  opacity:.18; filter:blur(2px); pointer-events:none; }
-.wmai-hud { position:absolute; inset:0; pointer-events:none; }
+.wmai-field { position:relative; isolation:isolate; background:#000;
+  width:min(100vw,100dvh); height:min(100vw,100dvh); }
+/* Screen makes only the renderer's black backdrop transparent to the DOM image below.
+   The canvas stays opaque, and remote images never enter its bitmap. */
+.wmai-field canvas { position:relative; z-index:1; mix-blend-mode:screen;
+  width:100%; height:100%; display:block; touch-action:none; }
+.wmai-bg { position:absolute; inset:0; z-index:0; background-size:cover; background-position:center;
+  opacity:.18; clip-path:circle(49.5%); pointer-events:none; }
+.wmai-hud { position:absolute; inset:0; z-index:3; pointer-events:none; }
 .wmai-combo { position:absolute; left:50%; top:37%; transform:translate(-50%,-50%);
   font-size:clamp(28px,7cqw,64px); font-weight:800; letter-spacing:.04em; text-shadow:0 2px 12px #000a;
   opacity:0; transition:opacity .12s; }
@@ -24,8 +28,18 @@ const CSS = `
 .wmai-judge { position:absolute; transform:translate(-50%,-50%); font-size:clamp(11px,2cqw,17px);
   font-weight:800; letter-spacing:.05em; text-shadow:0 1px 6px #000c; opacity:0; }
 .wmai-judge.play { animation:rdxpop .5s ease-out forwards; }
+.wmai-hit { position:absolute; width:clamp(24px,5cqw,44px); aspect-ratio:1;
+  box-sizing:border-box; border:1.5px solid currentColor; border-radius:50%;
+  transform:translate(-50%,-50%); opacity:0; pointer-events:none; }
+.wmai-hit.play { animation:wmai-hit .22s ease-out forwards; }
+@keyframes wmai-hit { 0%{opacity:.9; transform:translate(-50%,-50%) scale(.8)}
+  100%{opacity:0; transform:translate(-50%,-50%) scale(1.18)} }
 @keyframes rdxpop { 0%{opacity:1; transform:translate(-50%,-50%) scale(.8)}
   25%{transform:translate(-50%,-58%) scale(1.06)} 100%{opacity:0; transform:translate(-50%,-72%) scale(1)} }
+@keyframes wmai-fade { from{opacity:.9} to{opacity:0} }
+@media (prefers-reduced-motion:reduce) {
+  .wmai-hit.play, .wmai-judge.play { animation:wmai-fade .1s ease-out forwards; }
+}
 .wmai-panel { position:absolute; inset:0; display:grid; place-items:center; pointer-events:auto; }
 .wmai-card { background:#0d0d1acc; backdrop-filter:blur(14px); border:1px solid #ffffff1a;
   border-radius:18px; padding:clamp(14px,3cqw,30px) clamp(18px,4cqw,44px); text-align:center;
@@ -37,6 +51,18 @@ const CSS = `
   font-size:clamp(12px,1.9cqw,16px); backdrop-filter:blur(8px); touch-action:manipulation; }
 .wmai-btn:active { transform:scale(.96); background:#ffffff2e; }
 .wmai-btn.pri { background:#2f6fd0; border-color:#6cf8; }
+/* Optional scene settings: wrap within the existing card, including on small phones. */
+.wmai-settings { display:grid; gap:.5em; width:100%; min-width:0; text-align:left; }
+.wmai-setting { display:flex; flex-wrap:wrap; align-items:center; gap:.4em .8em;
+  min-width:0; min-height:44px; overflow-wrap:anywhere; }
+.wmai-setting > * { min-width:0; max-width:100%; }
+.wmai-settings input, .wmai-settings select { box-sizing:border-box; min-height:44px;
+  min-width:44px; max-width:100%; margin:0; accent-color:#ffe14d; touch-action:manipulation; }
+.wmai-settings input[type=range] { flex:1 1 120px; width:100%; }
+.wmai-settings input[type=checkbox] { width:44px; height:44px; flex:none; }
+.wmai-settings select { flex:1 1 120px; width:100%; padding:.4em .6em; border-radius:10px;
+  border:1px solid #ffffff26; background:#0d0d1a; color:#eef; font:inherit; }
+.wmai-settings :focus-visible { outline:2px solid #ffe14d; outline-offset:2px; }
 .wmai-pause { position:absolute; right:max(2%,env(safe-area-inset-right)); bottom:max(5%,env(safe-area-inset-bottom));
   display:none; place-items:center; width:46px; height:46px; border-radius:50%; pointer-events:auto;
   border:1px solid #ffffff2a; background:#0d0d1abb; backdrop-filter:blur(8px); color:#eef;
@@ -89,6 +115,9 @@ export class Hud {
   private panel: HTMLDivElement | null = null;
   private judges: HTMLDivElement[] = [];
   private judgeAt = 0;
+  private hits: HTMLDivElement[] = [];
+  private hitAt = 0;
+  private feedbackEnabled = true;
   private pauseBtn: HTMLButtonElement;
   private acts: HTMLDivElement;
   /** Fired with the `data-act` of whatever button was tapped, e.g. `start`, `back`. */
@@ -108,6 +137,9 @@ export class Hud {
     this.combo = div('wmai-combo', this.layer);
     this.score = div('wmai-score', this.layer);
     this.status = div('wmai-status', this.layer);
+    // Fixed pools: heavy chords replace the oldest feedback instead of growing the DOM.
+    // Rings precede labels so they cannot obscure FAST/LATE text at the same point.
+    for (let i = 0; i < 16; i++) this.hits.push(div('wmai-hit', this.layer));
     for (let i = 0; i < 10; i++) this.judges.push(div('wmai-judge', this.layer));
     this.acts = div('wmai-acts', this.layer);
     this.pauseBtn = document.createElement('button');
@@ -146,6 +178,28 @@ export class Hud {
     this.bg.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
   }
 
+  /** Background intensity in percent (0–40); non-finite input restores the 18% default. */
+  setBackgroundBrightness(value: number) {
+    const percent = Number.isFinite(value) ? Math.max(0, Math.min(40, value)) : 18;
+    this.bg.style.opacity = String(percent / 100);
+  }
+
+  /** Toggle only the extra success rings; judgment labels always remain enabled. */
+  setFeedback(enabled: boolean) {
+    this.feedbackEnabled = enabled;
+    if (!enabled) for (const el of this.hits) el.classList.remove('play');
+  }
+
+  /** Stop transient feedback when starting, pausing, or leaving a song. */
+  clearFeedback() {
+    for (const el of this.judges) {
+      el.classList.remove('play');
+      el.textContent = '';
+    }
+    for (const el of this.hits) el.classList.remove('play');
+    this.judgeAt = this.hitAt = 0;
+  }
+
   setCombo(n: number) {
     this.combo.textContent = n > 1 ? String(n) : '';
     this.combo.classList.toggle('on', n > 1);
@@ -154,16 +208,28 @@ export class Hud {
   setScore(text: string) { this.score.textContent = text; }
   setStatus(text: string) { this.status.textContent = text; }
 
-  /** A judgment label at a point on the field, in field-relative pixels. */
-  flashJudgment(text: string, judgment: Judgment, x: number, y: number) {
-    const el = this.judges[this.judgeAt++ % this.judges.length];
+  /** Event-time feedback, in field-relative pixels. Optional hit separates the physical
+   * hit point from the label position; legacy calls use x/y for both. */
+  flashJudgment(text: string, judgment: Judgment, x: number, y: number, hit?: { x: number; y: number }) {
+    const el = this.judges[this.judgeAt];
+    this.judgeAt = (this.judgeAt + 1) % this.judges.length;
+    const ring = this.feedbackEnabled && judgment !== 'miss' ? this.hits[this.hitAt] : null;
     el.classList.remove('play');
-    void el.offsetWidth;            // restart the animation
     el.textContent = text;
     el.style.color = JUDGE_COLOR[judgment];
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
+    if (ring) {
+      this.hitAt = (this.hitAt + 1) % this.hits.length;
+      ring.classList.remove('play');
+      ring.style.color = JUDGE_COLOR[judgment];
+      ring.style.left = `${hit?.x ?? x}px`;
+      ring.style.top = `${hit?.y ?? y}px`;
+    }
+    // Flush once after both resets: CSS animations start now, not at note/song time.
+    void el.offsetWidth;
     el.classList.add('play');
+    ring?.classList.add('play');
   }
 
   /** Centre card; pass null to clear it. Returns the card so callers can wire up rows. */
