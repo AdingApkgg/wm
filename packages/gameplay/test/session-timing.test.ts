@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, test } from 'vitest';
 import type { Note, SlideSegment } from '@wmai/chart-engine/types';
 import { JudgeSession } from '../src/session';
 import type { Kind, Playable } from '../src/play';

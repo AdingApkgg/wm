@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import { type Area, areaAt } from '../src/areas';
 import { InputManager } from '../src/input';
 import type { Layout } from '../src/slide';

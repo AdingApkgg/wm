@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import type {
   ButtonPosition, Chart as MceChart, Note as MceNote, SlideSegment,
 } from '@wmai/chart-engine/types';

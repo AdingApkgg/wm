@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import type { TimingSummary } from '@wmai/gameplay';
 import * as resultTiming from '../src/result-timing';
 import {

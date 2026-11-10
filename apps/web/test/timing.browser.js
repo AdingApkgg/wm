@@ -1,21 +1,8 @@
-// Async Playwright page function; run against the dev server on port 3100.
-async (page) => {
-  const results = [];
-  const check = (ok, message) => { if (!ok) throw new Error(message); };
-  const run = async (name, fn, legacy = false) => {
-    const ctx = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-    if (legacy) await ctx.addInitScript(() => { localStorage.setItem('wmai_judgeab', '20,-10'); });
-    const p = await ctx.newPage();
-    try {
-      await p.goto('http://localhost:3100/play/builtin%3Ademo');
-      await p.waitForFunction(() => window.wmai?.state === 'ready');
-      await fn(p);
-      results.push({ name, ok: true });
-    } catch (error) { results.push({ name, ok: false, error: error.message }); }
-    finally { await ctx.close(); }
-  };
+import { browserTests, check } from './support/browser-tests.ts';
 
-  await run('old 0.5ms-step preferences are backed up, reset and flagged for recalibration', async (p) => {
+const test = browserTests({ path: '/play/builtin%3Ademo', state: 'ready' });
+
+  test('old 0.5ms-step preferences are backed up, reset and flagged for recalibration', async (p) => {
     const value = await p.evaluate(() => ({ tuning: window.wmai.judgeTuning, old: localStorage.getItem('wmai_judgeab'), backup: localStorage.getItem('wmai_judgeab_legacy_backup'), prefs: JSON.parse(localStorage.getItem('wmai_judgeab_v2') || 'null'), text: document.querySelector('.wmai-card').innerText }));
     check(value.old === '20,-10' && value.backup === '20,-10', 'legacy preferences were not preserved');
     check(value.tuning.a === 0 && value.tuning.b === 0 && value.prefs?.needsCalibration, 'old values were silently reinterpreted');
@@ -27,9 +14,9 @@ async (page) => {
       return { top: card.top, bottom: card.bottom, done: done.bottom, height: innerHeight };
     });
     check(bounds.top >= 0 && bounds.bottom <= bounds.height && bounds.done <= bounds.height, 'mobile migration panel clips its completion actions');
-  }, true);
+  }, { legacy: true });
 
-  await run('one tenth of an arcade frame shifts A and B by 1.6667ms, not 0.5ms', async (p) => {
+  test('one tenth of an arcade frame shifts A and B by 1.6667ms, not 0.5ms', async (p) => {
     const value = await p.evaluate(() => {
       const g = window.wmai;
       g.setJudgeAB(0.1, 0.1);
@@ -39,7 +26,7 @@ async (page) => {
     check(value.prefs.a === 1 && value.prefs.b === 1, 'new preferences did not persist integer tenths');
   });
 
-  await run('B never shifts the picture or guide; A shifts both by the same arcade-frame amount', async (p) => {
+  test('B never shifts the picture or guide; A shifts both by the same arcade-frame amount', async (p) => {
     const samples = await p.evaluate(() => {
       const g = window.wmai;
       const samples = [];
@@ -69,9 +56,10 @@ async (page) => {
     check(close(samples[2].visual, 0.9 - 1 / 60) && close(samples[3].visual, samples[2].visual), 'A did not move picture with guide');
   });
 
-  await run('positive A can bring a negative-first guide event after the music start', async (p) => {
+  test('positive A can bring a negative-first guide event after the music start', async (p) => {
     const result = await p.evaluate(async () => {
-      const { parseMaidata } = await import('/@fs/home/i/wmai/packages/gameplay/src/chart.ts');
+      // Native browser import: do not let Vitest rewrite this into an SSR helper.
+      const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
       const g = window.wmai;
       g.set = parseMaidata('&title=Negative first\n&first=-0.01\n&inote_5=(120){4}1,E');
       g.diffIdx = 0;
@@ -92,7 +80,7 @@ async (page) => {
     check(result.some(t => Math.abs(t - (100 + 2 / 60 - 0.01)) < 1e-7), 'negative-first guide was lost despite its shifted time being after the music start');
   });
 
-  await run('changing live A cancels and retimes queued guide sources; B leaves them intact', async (p) => {
+  test('changing live A cancels and retimes queued guide sources; B leaves them intact', async (p) => {
     const value = await p.evaluate(() => {
       const g = window.wmai, times = [];
       let stopped = 0;
@@ -118,7 +106,7 @@ async (page) => {
     check(Math.abs(value.times[1] - value.times[0] - 2 / 60) < 1e-7, 'guide was not retimed by the changed A');
   });
 
-  await run('timing panel separates sound/visual adjustment and guide/hit sound switches', async (p) => {
+  test('timing panel separates sound/visual adjustment and guide/hit sound switches', async (p) => {
     await p.locator('[data-act="timing"]').tap({ timeout: 2000 });
     const text = await p.locator('.wmai-card').innerText();
     check(text.includes('A 音押') && text.includes('B 目押'), 'A/B roles are not explained');
@@ -133,7 +121,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.timingSounds.guide && !window.wmai.timingSounds.hit), 'sound preferences were lost on reload');
   });
 
-  await run('pause and exit cancel queued sources, while rewind re-arms guide events', async (p) => {
+  test('pause and exit cancel queued sources, while rewind re-arms guide events', async (p) => {
     const value = await p.evaluate(async () => {
       const g = window.wmai;
       let scheduled = 0, stopped = 0;
@@ -157,7 +145,7 @@ async (page) => {
     check(value.exited.stopped === 2, 'route exit left a queued guide node');
   });
 
-  await run('hit sound off does not disable the independent calibration metronome', async (p) => {
+  test('hit sound off does not disable the independent calibration metronome', async (p) => {
     const sounds = await p.evaluate(() => {
       const g = window.wmai, sounds = [];
       g.setTimingSounds(false, false);
@@ -170,7 +158,7 @@ async (page) => {
     check(sounds.includes('tick'), 'gameplay hit-sound switch muted calibration');
   });
 
-  await run('guide plays without input and stops on pause, while hit sounds stay off', async (p) => {
+  test('guide plays without input and stops on pause, while hit sounds stay off', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.setTimingSounds(true, false);
@@ -192,5 +180,3 @@ async (page) => {
     await p.waitForTimeout(350);
     check(await p.evaluate(() => window.__guideCalls.length) === count, 'guide kept scheduling during pause');
   });
-  return { passed: results.filter(r => r.ok).length, total: results.length, results };
-}

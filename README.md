@@ -26,8 +26,9 @@ without a browser (`packages/gameplay/test/session.test.ts`).
 bun install
 bun run dev          # http://localhost:3000
 bun run typecheck    # tsc -b across all projects
-bun run test         # gameplay, audio loading and web source/preferences tests
-bun run test:hud     # isolated Chromium HUD checks (requires Chromium)
+bun run test         # all Vitest projects, including real-browser checks
+bun run test:unit    # headless logic + generated view checks
+bun run test:hud     # native Chromium HUD checks, normal + reduced motion
 ```
 
 Charts are `.adx` packages (`maidata.txt`, `track.mp3`, `bg.*`). Drop one onto the selection screen or
@@ -100,10 +101,46 @@ never taint it. Hit rings fire on actual successful judgments, not scheduled cha
 shows its label. Reduced-motion users get a short fade. The engine's preview-timed hit effects are
 disabled during gameplay to avoid showing false hits on untouched notes.
 
-Browser integration checks live in `apps/web/test/game.browser.js` and `timing.browser.js`
-(async Playwright page functions, run against the dev server on port 3100). They cover retry, cancelled/stale results,
-A-tuning alignment, catalogue refresh ordering/errors, import completion, scene shortcut isolation,
-and preference persistence.
+Browser integration checks live in `apps/web/test/*.browser.js` as independently reported Vitest
+cases driven by Playwright. `bun run test:e2e` automatically owns a dedicated loopback Vite server
+(default `127.0.0.1:4173`), isolated browser contexts and cleanup; it does not require the development
+server on port 3100 or an MCP session. The checks cover retry, cancelled/stale results, A-tuning
+alignment, catalogue ordering/errors, import completion, shortcut isolation, preferences and results.
+
+## Testing with Vitest and Bun
+
+Use Bun for dependency installation, the pinned `bun.lock` and all commands; Vitest 5.1 executes
+with the supported Node/V8 runtime (tested on Node 24), not `bun test` or `bun --bun`. Browser tests
+use Playwright 1.65 with real headless Chromium. No runtime or production application behavior is
+changed by this test-runner setup.
+
+- `bun run test`: all projects, one exit status; a failed browser assertion fails the command.
+- `bun run test:unit`: pure Node tests plus native-DOM view parsing in Browser Mode.
+- `bun run test:hud`: HUD behavior at 320px in normal/reduced-motion Browser Mode projects.
+- `bun run test:e2e`: full app workflows with a managed Vite server and fresh context per case.
+- `bun run test:browser`: all view/HUD/E2E browser checks.
+- `bun run test:watch` / `bun run test:ui`: interactive logic/view testing and Vitest UI.
+- `bun run test:coverage`: V8 coverage with HTML and LCOV output under `coverage/`.
+- `bun run test:ci`: non-watch full suite with focused tests forbidden and JUnit at
+  `test-results/vitest.xml`.
+- `bun run test:types`: check TypeScript test sources, test tools and runner configuration.
+- `bun run verify`: full tests, test type-check and production build/type-check.
+
+Install reproducibly with `bun install --frozen-lockfile`. Chromium selection is shared by Browser
+Mode and E2E: set `CHROMIUM` to an executable path, reuse `/usr/bin/chromium` on Linux, or install
+Playwright's browser with `bun run test:install-browser`. Keep the configured `HTTP_PROXY` and
+`HTTPS_PROXY` for dependency/browser downloads. No browser download is performed implicitly by
+tests. `WMAI_TEST_PORT` overrides the dedicated E2E port; an occupied port fails instead of silently
+attaching to another server. The production service on port 3101 is never used by these tests.
+
+Coverage includes maintained gameplay/audio/web sources, not the byte-identical vendored engine.
+E2E exercises a separate app server and is not included in the V8 coverage command: its pass/fail
+results are real, but its app execution is not silently claimed as instrumented line coverage.
+Test failure artifacts and reports stay in ignored `test-results/` and `coverage/`, never the public
+screenshot or production directories. The UI stays on loopback: open the token-bearing URL printed
+by Vitest (use SSH port forwarding from another host). Vitest 5 bootstraps an HTTP-only cookie and
+removes the token from the visible URL; a bare unauthenticated UI request correctly returns 403.
+Do not disable UI/API authentication or expose that service publicly.
 
 ## Result timing diagnostics
 

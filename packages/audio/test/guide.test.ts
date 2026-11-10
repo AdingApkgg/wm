@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, test } from 'vitest';
 import { GuideTrack } from '../src/guide';
 import { SoundBank } from '../src/sfx';
 
@@ -146,7 +146,7 @@ test('finished tokens are retired during long playback, but recent sources remai
   expect(calls[999]!.stops).toBe(1);
 });
 
-// Bun has no Web Audio renderer. Replace that platform boundary, not SoundBank's logic.
+// Node has no Web Audio renderer. Replace that platform boundary, not SoundBank's logic.
 class AudioNodeBoundary {
   connections: AudioNodeBoundary[] = [];
   disconnects = 0;

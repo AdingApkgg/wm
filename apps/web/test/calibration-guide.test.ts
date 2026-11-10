@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import type { TimingSummary } from '@wmai/gameplay';
 import type { CalibrationAdvice } from '../src/calibration-advice';
 import type { ResultTimingReport, RunSettings } from '../src/result-timing';
@@ -27,27 +27,19 @@ const advice = (changes: Partial<CalibrationAdvice> = {}): CalibrationAdvice => 
   ...changes,
 });
 
-// Parse the produced HTML, not the source/template. No browser globals or mocks.
+// Parse the produced HTML in native Browser Mode, without mocking the DOM or views.
 async function inspect(html: string) {
-  const output = { text: '', h1: '', h2: '', outcome: '', candidates: 0, regions: [] as { role: string | null; tabindex: string | null; label: string | null }[], controls: 0 };
-  const rendered = new HTMLRewriter()
-    .on('main', { text(chunk) { output.text += chunk.text; } })
-    .on('h1', { text(chunk) { output.h1 += chunk.text; } })
-    .on('h2', { text(chunk) { output.h2 += chunk.text; } })
-    .on('.wmai-cal-guide-outcome', { text(chunk) { output.outcome += chunk.text; } })
-    .on('.wmai-cal-guide-candidate', { element() { output.candidates++; } })
-    .on('.wmai-result-details', { element(el) {
-      output.regions.push({ role: el.getAttribute('role'), tabindex: el.getAttribute('tabindex'), label: el.getAttribute('aria-label') });
-    } })
-    .on('button, input, select, textarea, form, a, [data-act], [onclick], [role="button"]', {
-      element() { output.controls++; },
-    })
-    .transform(new Response(`<main>${html}</main>`));
-  await rendered.text();
-  for (const key of ['text', 'h1', 'h2', 'outcome'] as const) {
-    output[key] = output[key].replaceAll('&gt;', '>').replaceAll('&lt;', '<').replaceAll('&amp;', '&').replace(/\s+/g, ' ').trim();
-  }
-  return output;
+  const document = new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html');
+  const text = (selector: string) => Array.from(document.querySelectorAll(selector), el => el.textContent ?? '')
+    .join('').replace(/\s+/g, ' ').trim();
+  return {
+    text: text('main'), h1: text('h1'), h2: text('h2'), outcome: text('.wmai-cal-guide-outcome'),
+    candidates: document.querySelectorAll('.wmai-cal-guide-candidate').length,
+    regions: Array.from(document.querySelectorAll('.wmai-result-details'), el => ({
+      role: el.getAttribute('role'), tabindex: el.getAttribute('tabindex'), label: el.getAttribute('aria-label'),
+    })),
+    controls: document.querySelectorAll('button, input, select, textarea, form, a, [data-act], [onclick], [role="button"]').length,
+  };
 }
 
 // Catches losing the scroll/focus contract or slipping application actions into a view.

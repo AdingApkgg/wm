@@ -1,29 +1,18 @@
-// Async Playwright page function, against the dev server on port 3100.
-async (page) => {
-  const results = [];
-  const check = (ok, message) => { if (!ok) throw new Error(message); };
-  const run = async (name, fn, viewport = { width: 390, height: 844 }) => {
-    const ctx = await page.context().browser().newContext({ viewport, hasTouch: true, isMobile: true });
-    const p = await ctx.newPage(), errors = [];
-    p.on('pageerror', error => errors.push(error.message));
-    try {
-      await p.goto('http://localhost:3100/play/builtin%3Ademo');
-      await p.waitForFunction(() => window.wmai?.state === 'ready');
-      await p.evaluate(async () => {
-        const { parseMaidata } = await import('/@fs/home/i/wmai/packages/gameplay/src/chart.ts');
+import { browserTests, check } from './support/browser-tests.ts';
+
+const test = browserTests({
+  path: '/play/builtin%3Ademo', state: 'ready',
+  setup: p => p.evaluate(async () => {
+        // Keep native browser imports out of Vitest's Node-side SSR transform.
+        const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
         const g = window.wmai;
         g.set = parseMaidata('&title=Calibration Test · 合成输入验收\n&wholebpm=120\n&inote_5=(120){4}'
           + Array.from({ length: 64 }, (_, i) => String(i % 8 + 1)).join(',') + ',E');
         g.diffIdx = 0; g.notes = g.diff.notes;
         g.audio.play = async () => {};
         g.setTimingSounds(false, false); g.setJudgeAB(0.3, -0.2);
-      });
-      await fn(p);
-      check(errors.length === 0, errors.join('; '));
-      results.push({ name, ok: true });
-    } catch (error) { results.push({ name, ok: false, error: error.message }); }
-    finally { await ctx.close(); }
-  };
+  }),
+});
   const settings = p => p.evaluate(() => ({
     ab: window.wmai.judgeTuning, offset: window.wmai.offset,
     speed: window.wmai.speed, sounds: window.wmai.timingSounds,
@@ -58,7 +47,7 @@ async (page) => {
     await p.waitForFunction(() => window.wmai.state === 'result');
   };
 
-  await run('opening and keyboard navigation never start a trial or rewrite settings', async p => {
+  test('opening and keyboard navigation never start a trial or rewrite settings', async p => {
     const before = await settings(p);
     await open(p);
     for (const key of ['Space', 'ArrowRight', 'Minus', 'KeyK']) await p.keyboard.press(key);
@@ -68,14 +57,14 @@ async (page) => {
     check(await p.locator('[data-act="start"]').count() === 1, 'Escape did not return to ordinary ready');
   });
 
-  await run('serial-ready polling preserves guide DOM, focus and scroll without opening hardware', async p => {
+  test('serial-ready polling preserves guide DOM, focus and scroll without opening hardware', async p => {
     await open(p);
     const stable = await p.evaluate(async () => {
       // Resolve Vite's actual dependency URL, including its HMR timestamp, so this
       // touches Game's singleton rather than creating an unrelated module instance.
       const source = await (await fetch('/src/game.ts')).text();
       const url = source.match(/from "([^"]*\/serial\.ts(?:\?[^"]*)?)"/)[1];
-      const { serial } = await import(url);
+      const { serial } = await new Function('url', 'return import(url)')(url);
       const g = window.wmai, body = document.querySelector('.wmai-result-details');
       body.scrollTop = 100; body.focus();
       // Emulate connection status only; no real port, sensor order or hardware is tested.
@@ -86,9 +75,9 @@ async (page) => {
     check(stable, 'serial polling rebuilt the guide and lost focus/scroll');
   });
 
-  await run('a short chart cannot launch a tagged trial through UI or action dispatch', async p => {
+  test('a short chart cannot launch a tagged trial through UI or action dispatch', async p => {
     await p.evaluate(async () => {
-      const { parseMaidata } = await import('/@fs/home/i/wmai/packages/gameplay/src/chart.ts');
+      const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
       const g = window.wmai;
       g.set = parseMaidata('&title=Short trial\n&inote_5=(120){4}' + Array(16).fill('1').join(',') + ',E');
       g.diffIdx = 0; g.notes = g.diff.notes;
@@ -100,7 +89,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.state) === 'ready', 'short chart bypassed the launch guard');
   });
 
-  await run('guide audio blocks trial launch instead of silently muting it', async p => {
+  test('guide audio blocks trial launch instead of silently muting it', async p => {
     await p.evaluate(() => window.wmai.setTimingSounds(true, false));
     const before = await settings(p);
     await open(p);
@@ -110,7 +99,7 @@ async (page) => {
     check(JSON.stringify(before) === JSON.stringify(await settings(p)), 'guide automatically changed sound/timing settings');
   });
 
-  await run('labelled rhythm trial offers only a read-only A step from the frozen baseline', async p => {
+  test('labelled rhythm trial offers only a read-only A step from the frozen baseline', async p => {
     const before = await settings(p);
     await startTrial(p, 'rhythm'); await finish(p);
     const report = await p.evaluate(() => window.wmai.resultTiming);
@@ -125,7 +114,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.runSettings.calibrationGoal == null), 'ordinary restart inherited trial purpose');
   });
 
-  await run('labelled visual trial offers only a read-only B step in the negative direction', async p => {
+  test('labelled visual trial offers only a read-only B step in the negative direction', async p => {
     const before = await settings(p);
     await startTrial(p, 'visual'); await finish(p, -0.01);
     await open(p);
@@ -134,7 +123,7 @@ async (page) => {
     check(JSON.stringify(before) === JSON.stringify(await settings(p)), 'visual candidate changed A/B, device offset or sound');
   });
 
-  await run('coverage and completion use opening note counts instead of a later chart lookup', async p => {
+  test('coverage and completion use opening note counts instead of a later chart lookup', async p => {
     await startTrial(p, 'rhythm');
     await p.evaluate(() => {
       const g = window.wmai, original = g.notes;
@@ -147,7 +136,7 @@ async (page) => {
     check(r.keyNoteCount === 64 && r.complete, 'result recomputed opening counts from a changed note list');
   });
 
-  await run('pause and resume disqualify otherwise complete stable trial data', async p => {
+  test('pause and resume disqualify otherwise complete stable trial data', async p => {
     await startTrial(p, 'rhythm');
     await p.evaluate(() => { const g = window.wmai; g.pause(); g.resume(); g.resumeNow(); });
     await finish(p);
@@ -156,7 +145,7 @@ async (page) => {
     check((await p.locator('.wmai-card').innerText()).includes('暂停'), 'interruption is not explained');
   });
 
-  await run('ordinary play cannot be relabelled into a calibration recommendation after finishing', async p => {
+  test('ordinary play cannot be relabelled into a calibration recommendation after finishing', async p => {
     await p.evaluate(() => window.wmai.start()); await finish(p);
     await open(p);
     check(await p.locator('.wmai-cal-guide-candidate').count() === 0, 'ordinary play produced a numeric candidate');
@@ -165,7 +154,7 @@ async (page) => {
     check(r.settings.calibrationGoal == null, 'guide retroactively labelled the run');
   });
 
-  await run('MISS-truncated samples are blocked even when the remaining timing is stable', async p => {
+  test('MISS-truncated samples are blocked even when the remaining timing is stable', async p => {
     await startTrial(p, 'rhythm'); await finish(p, 0.01, 10);
     await open(p);
     const r = await p.evaluate(() => window.wmai.resultTiming);
@@ -174,7 +163,7 @@ async (page) => {
     check((await p.locator('.wmai-card').innerText()).includes('90%'), 'coverage rejection is not explained');
   });
 
-  await run('a changed live baseline cannot reuse a finished trial candidate', async p => {
+  test('a changed live baseline cannot reuse a finished trial candidate', async p => {
     await startTrial(p, 'rhythm'); await finish(p);
     const report = await p.evaluate(() => window.wmai.resultTiming);
     await p.evaluate(() => window.wmai.setJudgeAB(0.4, -0.2));
@@ -185,7 +174,7 @@ async (page) => {
   });
 
   for (const viewport of [{ width: 320, height: 568 }, { width: 640, height: 360 }]) {
-    await run(`setup and candidate fit ${viewport.width}x${viewport.height} with reachable controls`, async p => {
+    test(`setup and candidate fit ${viewport.width}x${viewport.height} with reachable controls`, async p => {
       await startTrial(p, 'visual'); await finish(p);
       await open(p);
       const rect = await p.locator('.wmai-card').boundingBox();
@@ -194,7 +183,5 @@ async (page) => {
       await p.locator('[data-act="resultsummary"]').scrollIntoViewIfNeeded();
       await p.locator('[data-act="resultsummary"]').tap();
       check(await p.locator('[data-act="calibrationguide"]').count() === 1, 'return to result is unreachable');
-    }, viewport);
+    }, { viewport });
   }
-  return { passed: results.filter(r => r.ok).length, total: results.length, results };
-}

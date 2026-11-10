@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import { JudgeSession, type Playable, type TimingSummary } from '@wmai/gameplay';
 import type { Note } from '@wmai/chart-engine/types';
 import type { ResultTimingReport, RunSettings } from '../src/result-timing';

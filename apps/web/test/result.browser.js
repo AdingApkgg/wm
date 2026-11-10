@@ -1,21 +1,11 @@
-// Async Playwright page function, against the dev server on port 3100.
-async (page) => {
-  const results = [];
-  const check = (ok, message) => { if (!ok) throw new Error(message); };
-  const run = async (name, fn, viewport = { width: 390, height: 844 }) => {
-    const ctx = await page.context().browser().newContext({ viewport, hasTouch: true, isMobile: true });
-    const p = await ctx.newPage();
-    try {
-      await p.goto('http://localhost:3100/play/builtin%3Ademo');
-      await p.waitForFunction(() => window.wmai?.state === 'ready');
-      await p.evaluate(() => { window.wmai.audio.play = async () => {}; });
-      await fn(p);
-      results.push({ name, ok: true });
-    } catch (error) { results.push({ name, ok: false, error: error.message }); }
-    finally { await ctx.close(); }
-  };
+import { browserTests, check } from './support/browser-tests.ts';
 
-  await run('result replay finishes again on the same URL and starts fresh statistics', async (p) => {
+const test = browserTests({
+  path: '/play/builtin%3Ademo', state: 'ready',
+  setup: p => p.evaluate(() => { window.wmai.audio.play = async () => {}; }),
+});
+
+  test('result replay finishes again on the same URL and starts fresh statistics', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.start();
@@ -32,7 +22,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.resultTiming?.total.count) === 0, 'restart retained the previous timing samples');
   });
 
-  await run('signed head statistics and opening settings are sealed before result rendering', async (p) => {
+  test('signed head statistics and opening settings are sealed before result rendering', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.setJudgeAB(0.3, -0.2);
@@ -68,7 +58,7 @@ async (page) => {
     check(tableVisible, 'tall phone hides the per-type table despite enough viewport space');
   });
 
-  await run('all-MISS result has no fake timing average, while completion remains valid', async (p) => {
+  test('all-MISS result has no fake timing average, while completion remains valid', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.start();
@@ -84,9 +74,10 @@ async (page) => {
     check(!(await p.locator('.wmai-card').innerText()).includes('NaN'), 'empty result produced NaN');
   });
 
-  await run('a previous run save cannot mark the replay result as a new record', async (p) => {
+  test('a previous run save cannot mark the replay result as a new record', async (p) => {
     await p.evaluate(async () => {
-      const { library } = await import('/src/storage.ts');
+      // Execute native import in the browser, not Vitest's Node SSR importer.
+      const { library } = await new Function('return import("/src/storage.ts")')();
       const g = window.wmai;
       window.__submitCalls = 0;
       window.__originalSubmit = library.submit;
@@ -105,7 +96,7 @@ async (page) => {
     await p.evaluate(() => window.wmai.finish());
     await p.waitForFunction(() => window.wmai.state === 'result');
     const result = await p.evaluate(async () => {
-      const { library } = await import('/src/storage.ts');
+      const { library } = await new Function('return import("/src/storage.ts")')();
       window.__finishSubmit(true);
       await Promise.resolve(); await Promise.resolve();
       library.submit = window.__originalSubmit;
@@ -115,7 +106,7 @@ async (page) => {
     check(result.newRecord === false, 'old asynchronous save decorated the new run');
   });
 
-  await run('a short landscape result keeps the card inside the viewport and actions reachable', async (p) => {
+  test('a short landscape result keeps the card inside the viewport and actions reachable', async (p) => {
     await p.evaluate(() => { window.wmai.start(); window.wmai.finish(); });
     await p.waitForFunction(() => window.wmai.state === 'result');
     const bounds = await p.locator('.wmai-card').boundingBox();
@@ -123,9 +114,9 @@ async (page) => {
     await p.locator('[data-act="resultdetails"]').scrollIntoViewIfNeeded();
     await p.locator('[data-act="resultdetails"]').tap();
     check(await p.locator('.wmai-card h1').innerText() === '判定详情', 'landscape detail action is unreachable');
-  }, { width: 640, height: 360 });
+  }, { viewport: { width: 640, height: 360 } });
 
-  await run('mid-run setting changes and pauses are marked without replacing the opening snapshot', async (p) => {
+  test('mid-run setting changes and pauses are marked without replacing the opening snapshot', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.start();
@@ -140,5 +131,3 @@ async (page) => {
     const text = await p.locator('.wmai-card').innerText();
     check(text.includes('中途调整') && text.includes('暂停/回退'), 'calibration warnings are missing');
   });
-  return { passed: results.filter(r => r.ok).length, total: results.length, results };
-}

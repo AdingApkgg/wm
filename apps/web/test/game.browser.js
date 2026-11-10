@@ -1,20 +1,8 @@
-// Run via the Playwright browser_run_code tool (filename), against the dev server.
-async (page) => {
-  const results = [];
-  const check = (ok, message) => { if (!ok) throw new Error(message); };
-  const run = async (name, fn) => {
-    const context = await page.context().browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-    const p = await context.newPage();
-    try {
-      await p.goto('http://localhost:3100/');
-      await p.waitForFunction(() => window.wmai?.state === 'select');
-      await fn(p);
-      results.push({ name, ok: true });
-    } catch (error) { results.push({ name, ok: false, error: error.message }); }
-    finally { await context.close(); }
-  };
+import { browserTests, check, TEST_BASE_URL } from './support/browser-tests.ts';
 
-  await run('failed song load exposes retry and can recover', async (p) => {
+const test = browserTests({ path: '/', state: 'select' });
+
+  test('failed song load exposes retry and can recover', async (p) => {
     await p.evaluate(async () => {
       const g = window.wmai;
       const maidata = await (await fetch('/songs/demo/maidata.txt')).text();
@@ -32,7 +20,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.notes.length) === 759, 'retry did not adopt the real chart');
   });
 
-  await run('leaving a slow load keeps selection and releases the stale package', async (p) => {
+  test('leaving a slow load keeps selection and releases the stale package', async (p) => {
     const value = await p.evaluate(async () => {
       const g = window.wmai;
       const maidata = await (await fetch('/songs/demo/maidata.txt')).text();
@@ -53,7 +41,7 @@ async (page) => {
     check(value.released === 1, 'stale object URLs were not released exactly once');
   });
 
-  await run('cancel during audio preparation releases the failed package and reloads the old song safely', async (p) => {
+  test('cancel during audio preparation releases the failed package and reloads the old song safely', async (p) => {
     await p.evaluate(async () => {
       const g = window.wmai;
       await g.applyRoute({ name: 'play', id: 'builtin:demo' });
@@ -85,7 +73,7 @@ async (page) => {
     } finally { release(); }
   });
 
-  await run('Escape can cancel the initial deep-link load before initialization finishes', async (p) => {
+  test('Escape can cancel the initial deep-link load before initialization finishes', async (p) => {
     const maidata = await p.evaluate(async () => (await fetch('/songs/demo/maidata.txt')).text());
     let release;
     const gate = new Promise((r) => { release = r; });
@@ -94,7 +82,7 @@ async (page) => {
       await route.fulfill({ status: 200, body: maidata }).catch(() => {});
     });
     try {
-      await p.goto('http://localhost:3100/play/builtin%3Ademo', { waitUntil: 'domcontentloaded' });
+      await p.goto(`${TEST_BASE_URL}/play/builtin%3Ademo`, { waitUntil: 'domcontentloaded' });
       await p.waitForFunction(() => window.wmai?.state === 'loading' && window.wmai.booted);
       await p.keyboard.press('Escape');
       await p.waitForFunction(() => window.wmai.state === 'select', null, { timeout: 2000 });
@@ -102,7 +90,7 @@ async (page) => {
     } finally { release(); }
   });
 
-  await run('A shifts the judged instant as well as the drawn field', async (p) => {
+  test('A shifts the judged instant as well as the drawn field', async (p) => {
     await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
     const grades = await p.evaluate(() => {
       const g = window.wmai;
@@ -124,13 +112,13 @@ async (page) => {
     check(grades[0].good === 1 && grades[1].great === 1, 'A did not move the 70ms-late hit from GOOD to GREAT');
   });
 
-  await run('normal import completion on the existing selection URL restores the song list', async (p) => {
+  test('normal import completion on the existing selection URL restores the song list', async (p) => {
     await p.locator('input[type="file"]').setInputFiles({ name: 'broken.adx', mimeType: 'application/zip', buffer: Buffer.from('invalid zip fixture') });
     await p.waitForFunction(() => window.wmai.state === 'select', null, { timeout: 2000 });
     check((await p.locator('.wmai-card h1').innerText()) === '选择乐曲', 'same-route import did not redraw the selection card');
   });
 
-  await run('leaving an import prevents its late failure from restoring the old ready screen', async (p) => {
+  test('leaving an import prevents its late failure from restoring the old ready screen', async (p) => {
     const state = await p.evaluate(async () => {
       const g = window.wmai;
       await g.applyRoute({ name: 'play', id: 'builtin:demo' });
@@ -145,7 +133,7 @@ async (page) => {
     check(state === 'select', 'late import restored the old ready screen');
   });
 
-  await run('scene overlay does not leak gameplay shortcuts', async (p) => {
+  test('scene overlay does not leak gameplay shortcuts', async (p) => {
     await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
     const before = await p.evaluate(() => ({ tuning: window.wmai.judgeTuning, index: window.wmai.diff.index }));
     await p.locator('[data-act="scene"]').click();
@@ -155,7 +143,7 @@ async (page) => {
     check(after.state === 'ready' && JSON.stringify(after.tuning) === JSON.stringify(before.tuning) && after.index === before.index, 'scene overlay leaked judgment/difficulty/calibration shortcuts');
   });
 
-  await run('the latest catalog refresh wins without clearing the newer search', async (p) => {
+  test('the latest catalog refresh wins without clearing the newer search', async (p) => {
     let releaseA, releaseB, enteredA, enteredB, count = 0;
     const a = new Promise((r) => { releaseA = r; });
     const b = new Promise((r) => { releaseB = r; });
@@ -182,7 +170,7 @@ async (page) => {
     } finally { releaseA(); releaseB(); }
   });
 
-  await run('catalog refresh failure stays visible and offers a touch retry', async (p) => {
+  test('catalog refresh failure stays visible and offers a touch retry', async (p) => {
     await p.route('https://raw.githubusercontent.com/AdingApkgg/adx-dl/main/data/catalog/index.json', (r) => r.fulfill({ status: 503, body: 'offline' }));
     await p.evaluate(async () => {
       const g = window.wmai;
@@ -195,7 +183,7 @@ async (page) => {
     check(await p.locator('[data-act="catalogrefresh"]').count() === 1, 'touch catalog retry is missing');
   });
 
-  await run('scene controls persist without changing note opacity or geometry', async (p) => {
+  test('scene controls persist without changing note opacity or geometry', async (p) => {
     await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
     const before = await p.evaluate(() => window.wmai.layout());
     await p.locator('[data-act="scene"]').tap();
@@ -210,5 +198,3 @@ async (page) => {
     await p.waitForFunction(() => window.wmai?.state === 'select');
     check(await p.evaluate(() => window.wmai.sceneSettings.brightness) === 30, 'scene preferences were lost on refresh');
   });
-  return { passed: results.filter((r) => r.ok).length, total: results.length, results };
-}

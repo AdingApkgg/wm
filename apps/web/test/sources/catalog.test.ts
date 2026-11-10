@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { meta } from '../../src/storage';
 import { type Catalog, type CatalogEntry, fetchEntrySong, loadCatalog } from '../../src/sources/catalog';
 
@@ -26,25 +26,33 @@ let stored: Map<string, unknown>;
 
 beforeEach(() => {
   // Only the persistence boundary is replaced: keep cache decisions and transformations real.
-  // Bun has no browser IndexedDB. These doubles preserve get/set side effects across calls.
+  // Node has no browser IndexedDB. These doubles preserve get/set side effects across calls.
   stored = new Map();
-  spyOn(meta, 'get').mockImplementation(async <T>(key: string) => stored.get(key) as T | undefined);
-  spyOn(meta, 'set').mockImplementation(async (key, value) => { stored.set(key, value); });
+  vi.spyOn(meta, 'get').mockImplementation(async <T>(key: string) => stored.get(key) as T | undefined);
+  vi.spyOn(meta, 'set').mockImplementation(async (key, value) => { stored.set(key, value); });
 });
 afterEach(() => {
-  jest.restoreAllMocks();
-  jest.useRealTimers();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const catalogUrl = 'https://raw.githubusercontent.com/AdingApkgg/adx-dl/main/data/catalog/index.json';
 function mockHttp(handler: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>) {
-  // Preserve Bun's non-HTTP extension while replacing the actual request boundary.
-  spyOn(globalThis, 'fetch').mockImplementation(Object.assign(handler, { preconnect: globalThis.fetch.preconnect }));
+  // Replace only HTTP; Response consumption, abort handling and cache logic stay real.
+  vi.spyOn(globalThis, 'fetch').mockImplementation(handler);
 }
 function respond(body: string | null, init?: ResponseInit, url = 'https://charts.example/42/maidata.txt') {
   mockHttp(async (input) => {
     if (String(input) !== url) throw new Error(`Unexpected HTTP request: ${input}`);
-    return new Response(body, init);
+    const response = new Response(body, init);
+    if (body?.startsWith('\uFEFF')) {
+      // Bun's Response.text() retained the fixture's BOM; Node's UTF-8 decoder strips it.
+      // Preserve that decoded-text input to test fetchEntrySong's unchanged pass-through
+      // contract, while still consuming the real body (not mocking catalog business logic).
+      response.text = async () => new TextDecoder('utf-8', { ignoreBOM: true })
+        .decode(await response.arrayBuffer());
+    }
+    return response;
   });
 }
 function respondCatalog(body: string | null, init?: ResponseInit) {
@@ -145,11 +153,11 @@ describe('fetchEntrySong HTTP boundary', () => {
     });
     // Catches unbounded requests, including a timer cleared before body consumption.
     test(`times out stalled ${phase} within a minute`, async () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       stall(phase);
       const result = observe(fetchEntrySong(entry));
       await flush();
-      jest.advanceTimersByTime(60_000);
+      vi.advanceTimersByTime(60_000);
       await flush();
       expect(result.error).toMatchObject({ name: 'TimeoutError' });
       expect(String(result.error)).toMatch(/Test song.*maidata.*timed out/i);
@@ -201,8 +209,8 @@ describe('loadCatalog HTTP boundary and cache', () => {
     expect((await loadCatalog()).attribution).toBe('Old attribution');
   });
   test('storage denial does not reject a successful download', async () => {
-    spyOn(meta, 'get').mockRejectedValue(new Error('denied'));
-    spyOn(meta, 'set').mockRejectedValue(new Error('denied'));
+    vi.spyOn(meta, 'get').mockRejectedValue(new Error('denied'));
+    vi.spyOn(meta, 'set').mockRejectedValue(new Error('denied'));
     respondCatalog(JSON.stringify(rawCatalog));
     expect((await loadCatalog()).attribution).toBe('ADX catalogue — CC BY 4.0');
   });
@@ -230,11 +238,11 @@ describe('loadCatalog HTTP boundary and cache', () => {
   });
   for (const phase of ['headers', 'body'] as const) {
     test(`times out catalog ${phase} within a minute`, async () => {
-      jest.useFakeTimers();
+      vi.useFakeTimers();
       stall(phase, catalogUrl);
       const result = observe(loadCatalog(true));
       await flush();
-      jest.advanceTimersByTime(60_000);
+      vi.advanceTimersByTime(60_000);
       await flush();
       expect(result.error).toMatchObject({ name: 'TimeoutError' });
       expect(String(result.error)).toMatch(/catalog.*timed out/i);

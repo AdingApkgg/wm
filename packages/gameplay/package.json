@@ -8,8 +8,5 @@
   },
   "dependencies": {
     "@wmai/chart-engine": "workspace:*"
-  },
-  "devDependencies": {
-    "@types/bun": "^1.2.0"
   }
 }

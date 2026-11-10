@@ -6,3 +6,5 @@ dist-types/
 reference/
 shots/
 apps/web/public/shots/
+coverage/
+test-results/

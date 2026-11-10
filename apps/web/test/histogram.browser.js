@@ -1,22 +1,9 @@
-// Async Playwright page function, against the dev server on port 3100.
-async (page) => {
-  const results = [];
-  const check = (ok, message) => { if (!ok) throw new Error(message); };
-  const run = async (name, fn, viewport = { width: 390, height: 844 }) => {
-    const ctx = await page.context().browser().newContext({ viewport, hasTouch: true, isMobile: true });
-    const p = await ctx.newPage();
-    const errors = [];
-    p.on('pageerror', error => errors.push(error.message));
-    try {
-      await p.goto('http://localhost:3100/play/builtin%3Ajudgetest');
-      await p.waitForFunction(() => window.wmai?.state === 'ready');
-      await p.evaluate(() => { window.wmai.audio.play = async () => {}; });
-      await fn(p);
-      check(errors.length === 0, errors.join('; '));
-      results.push({ name, ok: true });
-    } catch (error) { results.push({ name, ok: false, error: error.message }); }
-    finally { await ctx.close(); }
-  };
+import { browserTests, check } from './support/browser-tests.ts';
+
+const test = browserTests({
+  path: '/play/builtin%3Ajudgetest', state: 'ready',
+  setup: p => p.evaluate(() => { window.wmai.audio.play = async () => {}; }),
+});
   const open = async (p) => {
     check(await p.locator('[data-act="resulthistogram"]').count() === 1, 'missing histogram action');
     await p.locator('[data-act="resulthistogram"]').scrollIntoViewIfNeeded();
@@ -24,7 +11,7 @@ async (page) => {
     check(await p.locator('.wmai-card h1').innerText() === '误差分布', 'histogram panel did not open');
   };
 
-  await run('finish captures only accepted key-head samples and freezes every histogram bin', async (p) => {
+  test('finish captures only accepted key-head samples and freezes every histogram bin', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.start();
@@ -56,7 +43,7 @@ async (page) => {
     check((await p.locator('.wmai-card').innerText()).includes('仅1个样本'), 'one observation was presented as stable');
   });
 
-  await run('restart discards the previous histogram on the same result URL', async (p) => {
+  test('restart discards the previous histogram on the same result URL', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.start();
@@ -76,7 +63,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.resultTiming.keyHistogram.count) === 0, 'replay retained histogram counts');
   });
 
-  await run('a completed all-MISS run has an empty distribution rather than zero-error bars', async (p) => {
+  test('a completed all-MISS run has an empty distribution rather than zero-error bars', async (p) => {
     await p.evaluate(() => {
       const g = window.wmai;
       g.start();
@@ -92,7 +79,7 @@ async (page) => {
     check(await p.evaluate(() => window.wmai.resultTiming.complete) === true, 'empty observations invalidated a completed run');
   });
 
-  await run('histogram back, Escape and details switching preserve the result URL and samples', async (p) => {
+  test('histogram back, Escape and details switching preserve the result URL and samples', async (p) => {
     await p.evaluate(() => { window.wmai.start(); window.wmai.finish(); });
     await p.waitForFunction(() => window.wmai.state === 'result');
     const url = p.url();
@@ -110,7 +97,7 @@ async (page) => {
   });
 
   for (const viewport of [{ width: 320, height: 568 }, { width: 640, height: 360 }]) {
-    await run(`histogram fits ${viewport.width}x${viewport.height} and actions remain reachable`, async (p) => {
+    test(`histogram fits ${viewport.width}x${viewport.height} and actions remain reachable`, async (p) => {
       // Seed the actual collector at its public boundary to exercise plot scaling and layout.
       await p.evaluate(() => {
         const g = window.wmai;
@@ -133,7 +120,5 @@ async (page) => {
       await p.locator('[data-act="resultsummary"]').scrollIntoViewIfNeeded();
       await p.locator('[data-act="resultsummary"]').tap();
       check(await p.locator('[data-act="resulthistogram"]').count() === 1, 'histogram action could not return to summary');
-    }, viewport);
+    }, { viewport });
   }
-  return { passed: results.filter(r => r.ok).length, total: results.length, results };
-}

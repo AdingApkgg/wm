@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import type { TimingHistogram, TimingSummary } from '@wmai/gameplay';
 import { timingHistogramHtml } from '../src/timing-histogram';
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import type { Chart as MceChart, Note as MceNote } from '@wmai/chart-engine/types';
 import { type Area, padOf } from '../src/areas';
 import { HANDSHAKE, PANEL_SENSORS, PanelParser, decodeFrame } from '../src/panel';

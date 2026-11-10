@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, test } from 'vitest';
 import type { Difficulty } from '@wmai/gameplay';
 import { chartTiming } from '@wmai/gameplay';
 import { guideTimes } from '../src/guide-events';

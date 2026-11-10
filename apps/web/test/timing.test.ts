@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import {
   clampStep, JUDGE_MAX, JUDGE_UNIT, loadTimingPreferences, saveTimingPreferences, timingClocks,
 } from '../src/timing';

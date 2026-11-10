@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "rootDir": ".",
+    "types": ["node", "vite/client", "vitest/globals", "@vitest/browser-playwright"]
+  },
+  "references": [{ "path": "./packages/chart-engine" }],
+  "include": [
+    "vitest.config.ts",
+    "test/**/*.ts",
+    "packages/*/test/**/*.test.ts",
+    "apps/web/test/**/*.test.ts",
+    "apps/web/test/support/**/*.ts"
+  ]
+}

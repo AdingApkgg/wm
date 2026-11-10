@@ -3,16 +3,34 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "bun@1.4.4",
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
     "build": "bun run --cwd apps/web build",
     "preview": "bun run --cwd apps/web preview",
     "typecheck": "tsc -b",
-    "test": "bun test packages apps/web/test",
-    "test:hud": "node --test apps/web/test/hud.browser.mjs"
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit --project views",
+    "test:hud": "vitest run --project 'hud-*'",
+    "test:e2e": "vitest run --project e2e",
+    "test:browser": "vitest run --project views --project 'hud-*' --project e2e",
+    "test:watch": "vitest --watch --project unit --project views",
+    "test:ui": "vitest --watch --ui --project unit --project views",
+    "test:coverage": "vitest run --coverage --project unit --project views --project 'hud-*'",
+    "test:ci": "vitest run --allowOnly=false --reporter=default --reporter=junit --outputFile.junit=test-results/vitest.xml",
+    "test:types": "tsc --build tsconfig.tests.json",
+    "test:install-browser": "playwright install chromium",
+    "verify": "bun run test && bun run test:types && bun run build"
   },
   "devDependencies": {
-    "typescript": "^5.9.3"
+    "@types/node": "24.19.2",
+    "@vitest/browser-playwright": "5.1.0",
+    "@vitest/coverage-v8": "5.1.0",
+    "@vitest/ui": "5.1.0",
+    "playwright": "1.65.0",
+    "typescript": "^5.9.3",
+    "vite": "8.3.7",
+    "vitest": "5.1.0"
   }
 }

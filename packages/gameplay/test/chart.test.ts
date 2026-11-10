@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import { parseMaidata } from '../src/chart';
 
 /** A 宴会場 package: one section, and it is `inote_7` — the case that used to read as "no charts". */

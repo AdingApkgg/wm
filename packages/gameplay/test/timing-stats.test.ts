@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'vitest';
 import * as gameplay from '../src';
 import type { Kind } from '../src/play';
 

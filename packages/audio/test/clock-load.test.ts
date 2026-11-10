@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { AudioEngine } from '../src/clock';
 
 function deferred<T>() {
@@ -67,7 +68,7 @@ async function within<T>(promise: Promise<T>, ms = 200): Promise<T | 'pending'> 
   } finally { clearTimeout(timer!); }
 }
 async function until(predicate: () => boolean) {
-  for (let i = 0; i < 100 && !predicate(); i++) await Bun.sleep(1);
+  for (let i = 0; i < 100 && !predicate(); i++) await sleep(1);
   expect(predicate()).toBe(true);
 }
 function expectReleased(el: BrowserAudio) {
@@ -87,7 +88,7 @@ test('abort promptly rejects a stalled fetch without entering media fallback', a
   expect(await within(result)).toMatchObject({ name: 'AbortError' });
   expect(fetchSignal?.aborted).toBe(true);
   request.reject(new TypeError('late network failure'));
-  await Bun.sleep(1);
+  await sleep(1);
   expect(BrowserAudio.instances).toHaveLength(0);
   expect(engine.duration).toBe(0);
 });
@@ -113,7 +114,7 @@ test('a newer load wins even when the older decode completes later', async () =>
   await engine.loadTrack('/new');
   oldDecode.resolve({ duration: 97 } as AudioBuffer);
   expect(await within(oldResult)).toMatchObject({ name: 'AbortError' });
-  await Bun.sleep(1);
+  await sleep(1);
   expect(engine.duration).toBe(31);
   expect(BrowserAudio.instances).toHaveLength(0);
 });
@@ -206,7 +207,7 @@ test('the whole load is bounded even if fetch, body, decode or canplay never set
   expect(BrowserAudio.instances).toHaveLength(1);
   expectReleased(BrowserAudio.instances[0]!);
   stalled.reject(new TypeError('late failure'));
-  await Bun.sleep(1);
+  await sleep(1);
   for (const { engine } of cases) expect(engine.duration).toBe(0);
   expect(BrowserAudio.instances).toHaveLength(1);
 }, 17_000);
