@@ -5,3 +5,4 @@ dist-types/
 .DS_Store
 reference/
 shots/
+apps/web/public/shots/

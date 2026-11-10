@@ -6,8 +6,10 @@ import type { Judgment } from '@wmai/gameplay';
 
 const CSS = `
 .wmai-root { position:fixed; inset:0; display:grid; place-items:center; background:#07070f;
-  font-family:"SF Pro Display","Helvetica Neue",system-ui,"PingFang SC",sans-serif; color:#eef; }
-.wmai-field { position:relative; width:min(100vw,100vh); height:min(100vw,100vh); }
+  font-family:"SF Pro Display","Helvetica Neue",system-ui,"PingFang SC",sans-serif; color:#eef;
+  overscroll-behavior:none; -webkit-tap-highlight-color:transparent; touch-action:manipulation;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.wmai-field { position:relative; width:min(100vw,100dvh); height:min(100vw,100dvh); }
 .wmai-field canvas { width:100%; height:100%; display:block; touch-action:none; }
 .wmai-bg { position:absolute; inset:0; background-size:cover; background-position:center;
   opacity:.18; filter:blur(2px); pointer-events:none; }
@@ -27,7 +29,19 @@ const CSS = `
 .wmai-panel { position:absolute; inset:0; display:grid; place-items:center; pointer-events:auto; }
 .wmai-card { background:#0d0d1acc; backdrop-filter:blur(14px); border:1px solid #ffffff1a;
   border-radius:18px; padding:clamp(14px,3cqw,30px) clamp(18px,4cqw,44px); text-align:center;
-  box-shadow:0 24px 60px #000a; max-width:86%; }
+  box-shadow:0 24px 60px #000a; max-width:86%; user-select:none; }
+/* Touch controls. They repeat what the keys do, so a phone needs no keyboard at all. */
+.wmai-acts { display:flex; gap:.5em; justify-content:center; flex-wrap:wrap; margin-top:.9em; }
+.wmai-btn { min-height:44px; min-width:64px; padding:.5em .9em; border-radius:12px; cursor:pointer;
+  border:1px solid #ffffff26; background:#ffffff14; color:#eef; font:inherit; font-weight:700;
+  font-size:clamp(12px,1.9cqw,16px); backdrop-filter:blur(8px); touch-action:manipulation; }
+.wmai-btn:active { transform:scale(.96); background:#ffffff2e; }
+.wmai-btn.pri { background:#2f6fd0; border-color:#6cf8; }
+.wmai-pause { position:absolute; right:max(2%,env(safe-area-inset-right)); bottom:max(5%,env(safe-area-inset-bottom));
+  display:none; place-items:center; width:46px; height:46px; border-radius:50%; pointer-events:auto;
+  border:1px solid #ffffff2a; background:#0d0d1abb; backdrop-filter:blur(8px); color:#eef;
+  font-size:15px; cursor:pointer; z-index:4; }
+.wmai-pause.on { display:grid; }
 .wmai-card h1 { font-size:clamp(17px,3.4cqw,30px); font-weight:800; margin-bottom:.15em; }
 .wmai-card h2 { font-size:clamp(12px,2cqw,17px); font-weight:500; color:#9ab; margin-bottom:1em; }
 .wmai-card .row { font-size:clamp(11px,1.9cqw,16px); line-height:1.85; color:#cde; }
@@ -75,6 +89,10 @@ export class Hud {
   private panel: HTMLDivElement | null = null;
   private judges: HTMLDivElement[] = [];
   private judgeAt = 0;
+  private pauseBtn: HTMLButtonElement;
+  private acts: HTMLDivElement;
+  /** Fired with the `data-act` of whatever button was tapped, e.g. `start`, `back`. */
+  onAction: (act: string) => void = () => {};
 
   constructor(host: HTMLElement) {
     const style = document.createElement('style');
@@ -91,6 +109,37 @@ export class Hud {
     this.score = div('wmai-score', this.layer);
     this.status = div('wmai-status', this.layer);
     for (let i = 0; i < 10; i++) this.judges.push(div('wmai-judge', this.layer));
+    this.acts = div('wmai-acts', this.layer);
+    this.pauseBtn = document.createElement('button');
+    this.pauseBtn.className = 'wmai-pause';
+    this.pauseBtn.type = 'button';
+    this.pauseBtn.textContent = '❚❚';
+    this.pauseBtn.setAttribute('aria-label', '暂停');
+    this.pauseBtn.dataset.act = 'pause';
+    this.field.appendChild(this.pauseBtn);
+
+    /* one delegated listener: cards are rebuilt all the time, buttons come and go with them */
+    this.layer.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const act = target.closest<HTMLElement>('[data-act]')?.dataset.act;
+      if (act) { e.stopPropagation(); this.onAction(act); return; }
+      if (target.classList.contains('wmai-panel')) this.onAction('backdrop');
+    });
+    this.pauseBtn.addEventListener('click', () => this.onAction('pause'));
+  }
+
+  setPause(on: boolean) { this.pauseBtn.classList.toggle('on', on); }
+
+  /** Buttons under a card: `{ label, act }`, where `act` comes back through `onAction`. */
+  setActions(list: { label: string; act: string; pri?: boolean }[]) {
+    this.acts.replaceChildren(...list.map((a) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `wmai-btn${a.pri ? ' pri' : ''}`;
+      b.textContent = a.label;
+      b.dataset.act = a.act;
+      return b;
+    }));
   }
 
   setBackground(url: string | null) {
@@ -120,10 +169,14 @@ export class Hud {
   /** Centre card; pass null to clear it. Returns the card so callers can wire up rows. */
   showCard(html: string | null): HTMLDivElement | null {
     if (this.panel) { this.panel.remove(); this.panel = null; }
+    this.setActions([]);
+    this.setPause(false);
     if (html === null) return null;
     this.panel = div('wmai-panel', this.layer);
     const card = div('wmai-card', this.panel);
     card.innerHTML = html;
+    /* actions live under the card, not inside it, so a card redraw cannot lose them */
+    card.appendChild(this.acts);
     card.querySelector('.wmai-row.sel')?.scrollIntoView({ block: 'nearest' });
     return card;
   }

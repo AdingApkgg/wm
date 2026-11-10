@@ -143,6 +143,7 @@ export class Game {
 
   async init(host: HTMLElement) {
     this.hud = new Hud(host);
+    this.hud.onAction = (a) => this.act(a);
     this.canvas = document.createElement('canvas');
     this.hud.field.appendChild(this.canvas);
     this.renderer = new MainRenderer(this.canvas);
@@ -353,6 +354,39 @@ export class Game {
     else if (this.state === 'result') this.go({ name: 'select' });
   }
 
+  /**
+   * The same actions the keys perform, for a device without a keyboard. `backdrop` is a tap on the
+   * dimmed field behind a card: it does the one obvious thing for that screen and nothing else.
+   */
+  private act(a: string) {
+    switch (a) {
+      case 'backdrop':
+        if (this.state === 'ready') this.start();
+        else if (this.state === 'result' || this.state === 'paused') this.quit();
+        return;
+      case 'pause': if (this.state === 'playing') this.pause(); return;
+      case 'start': if (this.state === 'ready') this.start(); return;
+      case 'restart': this.start(); return;
+      case 'resume': if (this.state === 'paused') this.resume(); return;
+      case 'back':
+      case 'quit': this.quit(); return;
+      case 'online': this.go({ name: 'online' }); return;
+      case 'import': this.filePicker.click(); return;
+      case 'diffup': this.cycleDiff(1); this.showCard(); return;
+      case 'diffdn': this.cycleDiff(-1); this.showCard(); return;
+      case 'spup': this.changeSpeed(SP_STEP); this.showCard(); return;
+      case 'spdn': this.changeSpeed(-SP_STEP); this.showCard(); return;
+      case 'calib': this.startCalibration(); return;
+      case 'calapply': this.applyCalibration(); return;
+      case 'calcancel': this.endCalibration(); return;
+    }
+  }
+
+  private quit() {
+    this.audio.stop();
+    this.go({ name: 'select' });
+  }
+
   private async removeSelected() {
     const entry = this.entries[this.selIdx];
     if (!entry || entry.id.startsWith('builtin:')) return;
@@ -531,6 +565,7 @@ export class Game {
       <div class="wmai-attr">谱面数据来自 <a href="https://adxdls.saop.cc" target="_blank" rel="noreferrer">ADX 谱面资源</a>，CC BY 4.0；音频与曲绘由其服务器直接提供</div>`);
     const input = card?.querySelector<HTMLInputElement>('.wmai-search') ?? null;
     this.onlineInput = input;
+    this.hud.setActions([{ label: '返回', act: 'back' }]);
     if (!input) return;
     input.addEventListener('input', () => {
       if (!this.catalog) return;
@@ -676,7 +711,7 @@ export class Game {
       },
     }, this.approach);
 
-    this.hud.showCard(null);
+    this.showCard();
     this.hud.setCombo(0);
     this.audio.play();
   }
@@ -703,7 +738,7 @@ export class Game {
     this.input.flushAreas();
     this.lastFrame = 0;
     this.state = 'playing';
-    this.hud.showCard(null);
+    this.showCard();
     this.hud.setCombo(this.judge?.currentCombo ?? 0);
     this.audio.play(this.pausedAt);
   }
@@ -863,11 +898,21 @@ export class Game {
       <div class="row">已采样 <b>${n}</b> 次${n ? `　中位 <b>${med >= 0 ? '+' : ''}${med.toFixed(0)}ms</b>　离散 ${spread.toFixed(0)}ms` : ''}</div>
       <div class="row">当前偏移 ${this.offset >= 0 ? '+' : ''}${(this.offset * 1000).toFixed(0)}ms</div>
       <div class="hint">${n >= 4 ? '<span class="key">Enter</span> 应用　' : '至少 4 次才能应用　'}<span class="key">Esc</span> 取消</div>`);
+    this.hud.setActions([
+      { label: `应用${n >= 4 ? '' : '（需 4 次）'}`, act: 'calapply', pri: n >= 4 },
+      { label: '取消', act: 'calcancel' },
+    ]);
   }
 
   /* ──────── cards ──────── */
 
   private showCard() {
+    this.drawCard();
+    /* playing has no card, just the pause button a touchscreen cannot otherwise express */
+    this.hud.setPause(this.state === 'playing');
+  }
+
+  private drawCard() {
     if (this.state === 'select') return this.showSelect();
     if (this.state === 'ready') {
       const d = this.diff;
@@ -880,6 +925,12 @@ export class Game {
         <div class="row">流速 <b>${this.speed.toFixed(1)}</b> <span class="key">←→</span>　偏移 <b>${this.offsetText()}</b> <span class="key">-/=</span>　<span class="key">K</span> 校准</div>
         <div class="row">手台 <b>${escapeHtml(this.panelNote)}</b> <span class="key">P</span> ${serial.status === 'on' ? '断开' : '连接'}　<span class="key">B</span> A区${this.input.panelButtons ? '当按键' : '仅感应'}</div>
         <div class="hint"><span class="key">Space</span> 开始　·　<span class="key">Esc</span> 选歌　·　游玩中 <span class="key">Esc</span> 暂停</div>`);
+      this.hud.setActions([
+        { label: '开始', act: 'start', pri: true },
+        { label: '难度 +', act: 'diffup' }, { label: '难度 −', act: 'diffdn' },
+        { label: '流速 +', act: 'spup' }, { label: '流速 −', act: 'spdn' },
+        { label: '校准', act: 'calib' }, { label: '返回', act: 'back' },
+      ]);
       return;
     }
     if (this.state === 'paused') {
@@ -888,6 +939,10 @@ export class Game {
         <h1>已暂停</h1><h2>${escapeHtml(this.set.title)}　${this.diff.label} ${this.diff.level}</h2>
         <div class="row">达成 <b>${(judge?.achievement() ?? 0).toFixed(2)}%</b>　COMBO ${judge?.currentCombo ?? 0}　MISS ${judge?.counts.miss ?? 0}</div>
         <div class="hint"><span class="key">Esc</span> 继续（倒数 3 秒，回退 1 秒）　<span class="key">R</span> 重开　<span class="key">Q</span> 退出</div>`);
+      this.hud.setActions([
+        { label: '继续', act: 'resume', pri: true },
+        { label: '重开', act: 'restart' }, { label: '退出', act: 'quit' },
+      ]);
       return;
     }
     if (this.state === 'result') {
@@ -907,6 +962,10 @@ export class Game {
           <tr><td>MISS</td><td>${cnt.miss}</td></tr>
         </table>
         <div class="hint"><span class="key">R</span> 重开　·　点击返回选歌</div>`);
+      this.hud.setActions([
+        { label: '再来一次', act: 'restart', pri: true },
+        { label: '返回选歌', act: 'back' },
+      ]);
       return;
     }
     this.hud.showCard(null);
@@ -931,6 +990,10 @@ export class Game {
     card?.querySelectorAll<HTMLElement>('.wmai-row').forEach((row) => {
       row.addEventListener('click', () => void this.choose(Number(row.dataset.i)));
     });
+    this.hud.setActions([
+      { label: '导入谱面', act: 'import' },
+      { label: '在线曲库', act: 'online' },
+    ]);
   }
 
   private offsetText() {

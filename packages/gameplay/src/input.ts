@@ -1,4 +1,4 @@
-import { type Area, areaAt, buttonAt, isOuter, padOf } from './areas';
+import { type Area, C_R, areaAt, areaCenter, buttonAt, isOuter, padOf } from './areas';
 import type { Layout } from './slide';
 
 const KEY_MAP: Record<string, number> = {
@@ -26,10 +26,20 @@ export class InputManager {
   private panel = new Map<Area, number>();
   /** whether a console's `A` sensors also count as the eight buttons (there are none else on it) */
   panelButtons = true;
+  /**
+   * Coarse pointers get a forgiving hit test. The cabinet's pad gaps are deliberate, but on a phone
+   * they are a few pixels wide and every miss reads as an unfair drop.
+   */
+  coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   private layout: () => Layout = () => ({ cx: 0, cy: 0, radius: 1 });
 
+  setLayout(getLayout: () => Layout) { this.layout = getLayout; return this; }
+
   init(canvas: HTMLCanvasElement, getLayout: () => Layout) {
-    this.layout = getLayout;
+    this.setLayout(getLayout);
+    if (typeof matchMedia === 'function') {
+      matchMedia('(pointer: coarse)').addEventListener('change', (e) => { this.coarsePointer = e.matches; });
+    }
 
     window.addEventListener('keydown', (e) => {
       const btn = KEY_MAP[e.code];
@@ -46,7 +56,7 @@ export class InputManager {
       const r = canvas.getBoundingClientRect();
       const x = e.clientX - r.left;
       const y = e.clientY - r.top;
-      return { area: areaAt(x, y, this.layout()), x, y };
+      return { area: this.areaFor(x, y), x, y };
     };
 
     canvas.addEventListener('pointerdown', (e) => {
@@ -76,6 +86,34 @@ export class InputManager {
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('pointerleave', release);
+    /* a finger that lifts outside the field still ends the touch, even without capture */
+    window.addEventListener('pointerup', release);
+  }
+
+  /**
+   * A finger on a small screen: land on the pad the touch was aimed at, not on the gap beside it.
+   * Fine pointers keep the exact pad shapes, gaps included.
+   */
+  areaFor(x: number, y: number): Area | null {
+    const L = this.layout();
+    const area = areaAt(x, y, L);
+    if (area || !this.coarsePointer) return area;
+    const dx = x - L.cx, dy = y - L.cy;
+    const r = Math.hypot(dx, dy) / L.radius;
+    if (r <= C_R * 1.12) return 'C';
+    if (r > 1.55) return null;                       // beyond the field's corners
+    /* the four pads bracketing the angle are the only ones worth comparing */
+    const turn = (Math.atan2(dy, dx) / Math.PI + 5 / 8) * 4;
+    const spoke = ((Math.round(turn) - 1) % 8 + 8) % 8 + 1;
+    const boundary = ((Math.round(turn + 0.5) - 1) % 8 + 8) % 8 + 1;
+    let best: Area = `A${spoke}` as Area;
+    let near = Infinity;
+    for (const c of [`B${spoke}`, `A${spoke}`, `E${boundary}`, `D${boundary}`] as Area[]) {
+      const p = areaCenter(c, L);
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < near) { near = d; best = c; }
+    }
+    return best;
   }
 
   /**

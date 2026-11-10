@@ -30,7 +30,7 @@ const AR1 = 0.735294, AR2 = 0.676470;
 const BR1 = 10.1 / 17, BR2 = 8 / 17, BR3 = 6.7 / 17, BR4 = 5.3 / 17;
 const ER1 = 13.5 / 17, ER2 = 11.3 / 17, ER3 = 8.4 / 17;
 /** The centre pad reaches the inner corner of the B pads. */
-const C_R = BR4;
+export const C_R = BR4;
 
 /** Pad outlines as [radius, angle offset from the pad's own axis in π units]. */
 type Template = readonly (readonly [number, number])[];
