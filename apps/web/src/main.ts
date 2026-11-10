@@ -1,9 +1,10 @@
-import { Game } from './game';
+import { mount } from './routes';
+import { game } from './game';
 import { serial } from './serial';
-
-const game = new Game();
-void game.init(document.body);
 
 /* a debug handle: `wmai.audio.currentTime`, `wmai.judge`, `wmai.serial.feed(bytes)`, … */
 Object.assign(game, { serial });
-(globalThis as unknown as { wmai: Game }).wmai = game;
+(globalThis as unknown as { wmai: typeof game }).wmai = game;
+
+const root = document.getElementById('root');
+if (root) mount(root);

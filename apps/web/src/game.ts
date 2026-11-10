@@ -56,6 +56,30 @@ const CALIB_INTERVAL = 0.5;
 
 type State = 'loading' | 'select' | 'online' | 'ready' | 'playing' | 'paused' | 'countdown' | 'result' | 'calibrate';
 
+/**
+ * The screens the URL owns. Phases inside a run (ready → playing → paused → result) are not routes
+ * except for their entry points, so a deep link always lands on something that can be played.
+ */
+export type Screen =
+  | { name: 'select' }
+  | { name: 'online' }
+  | { name: 'play'; id: string }
+  | { name: 'result'; id: string }
+  | { name: 'calibrate'; id: string };
+
+type Navigate = (path: string, replace?: boolean) => void;
+
+/** Screen → URL, the one place that knows the shape of the site. */
+export function pathOf(s: Screen): string {
+  switch (s.name) {
+    case 'select': return '/';
+    case 'online': return '/online';
+    case 'play': return `/play/${encodeURIComponent(s.id)}`;
+    case 'result': return `/result/${encodeURIComponent(s.id)}`;
+    case 'calibrate': return `/play/${encodeURIComponent(s.id)}/calibrate`;
+  }
+}
+
 /** One row of the song list: the built-in demo, or an imported package. */
 interface Entry {
   id: string;
@@ -106,8 +130,12 @@ export class Game {
   private offset = 0;
   private calib: { clicks: number[]; next: number; taps: number[] } | null = null;
   private serialWanted = false;
+  private panelTick = 0;
   private endTimer = 0;
   private lastFrame = 0;
+  private nav: Navigate = () => {};
+  private route: Screen = { name: 'select' };
+  private booted = false;
 
   get diff(): Difficulty { return this.set.difficulties[this.diffIdx]; }
   /** Seconds a note spends approaching, matching the engine's own hi-speed maths. */
@@ -131,12 +159,9 @@ export class Game {
     const q = new URLSearchParams(location.search);
     if (q.has('mute')) this.audio.volume = 0;
     await this.refreshLibrary();
-    const adx = q.get('adx');
-    const song = q.get('song');
-    /* a URL that names a song jumps straight in; otherwise start at the song list */
-    if (adx) await this.play(await readAdxUrl(adx), `url:${adx}`);
-    else if (song) await this.loadFolder(song);
-    else this.state = 'select';
+    /* the router picked a screen while we were still loading; honour it now that we are ready */
+    this.booted = true;
+    await this.enter(this.route);
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -165,7 +190,10 @@ export class Game {
   }
 
   private get panelNote(): string {
-    if (serial.status === 'on') return `已连接 · ${serial.rateHz} Hz`;
+    if (serial.status === 'on') {
+      const label = serial.label;
+      return `已连接${label ? ` ${label}` : ''} · ${serial.rateHz} Hz · 帧 ${serial.framesRead} · 按住 ${serial.heldCount}`;
+    }
     if (serial.status === 'connecting') return '连接中';
     if (serial.status === 'error') return serial.lastError || '连接失败';
     return '未连接';
@@ -182,6 +210,76 @@ export class Game {
     if (!ok) this.input.panelClear();
     this.save('wmai_serial', ok ? 1 : 0);
     if (!ok && serial.status === 'error') this.hud.setStatus(serial.lastError);
+  }
+
+  /* ──────── routing ──────── */
+
+  /** Handed in by the shell: the router, not this class, decides what the address bar says. */
+  setNavigator(nav: Navigate) { this.nav = nav; }
+
+  /** Only the URL changes here; the route component turns it back into enter(). */
+  private go(s: Screen, replace = false) {
+    this.route = s;
+    this.nav(pathOf(s), replace);
+  }
+
+  /** Route components call this on mount and on every URL change. */
+  async applyRoute(s: Screen) {
+    this.route = s;
+    if (this.booted) await this.enter(s);
+  }
+
+  private async enter(s: Screen) {
+    switch (s.name) {
+      case 'select':
+        this.audio.stop();
+        this.state = 'select';
+        this.showCard();
+        break;
+      case 'online':
+        await this.openOnline();
+        break;
+      case 'play':
+        await this.openSong(s.id);
+        break;
+      case 'result':
+        /* a bare result link only means something for the run still in memory */
+        if (!this.judge || this.entryId !== s.id) { this.go({ name: 'play', id: s.id }, true); return; }
+        this.state = 'result';
+        this.showCard();
+        break;
+      case 'calibrate':
+        if (!this.audio.context) { this.go({ name: 'play', id: s.id }, true); return; }
+        this.beginCalibration();
+        break;
+    }
+  }
+
+  /** Load an entry by id; a link that names the song already loaded just re-arms it. */
+  private async openSong(id: string) {
+    if (this.entryId === id && this.set) {
+      this.state = 'ready';
+      this.showCard();
+      return;
+    }
+    this.state = 'loading';
+    this.hud.showCard('<h1>载入中</h1>');
+    try {
+      if (id.startsWith('url:')) await this.play(await readAdxUrl(id.slice(4)), id);
+      else {
+        const entry = this.entries.find((e) => e.id === id);
+        const online = entry ? null : this.online.find((e) => `adxdl:${e.id}` === id);
+        if (entry) await this.play(await entry.load(), id);
+        else if (online) await this.play(await fetchEntrySong(online), id);
+        else if (id.startsWith('builtin:')) await this.loadFolder(id.slice(8));
+        else throw new Error('没有这首曲子');
+      }
+    } catch (err) {
+      this.state = 'select';
+      this.hud.showCard(`<h1>载入失败</h1><h2>${escapeHtml((err as Error).message)}</h2>`);
+      return;
+    }
+    this.showCard();
   }
 
   private resize() {
@@ -214,7 +312,7 @@ export class Game {
       }
       if (this.state === 'online') return;   // its own input owns the keyboard
       if (this.state === 'select') {
-        if (e.code === 'Tab') { e.preventDefault(); void this.openOnline(); return; }
+        if (e.code === 'Tab') { e.preventDefault(); this.go({ name: 'online' }); return; }
         if (e.code === 'ArrowUp') this.selIdx = Math.max(0, this.selIdx - 1);
         else if (e.code === 'ArrowDown') this.selIdx = Math.min(this.entries.length - 1, this.selIdx + 1);
         else if (e.code === 'Enter' || e.code === 'Space') { void this.choose(this.selIdx); return; }
@@ -231,12 +329,12 @@ export class Game {
       if (this.state === 'paused') {
         if (e.code === 'Escape' || e.code === 'Enter' || e.code === 'Space') this.resume();
         else if (e.code === 'KeyR') this.start();
-        else if (e.code === 'KeyQ') { this.audio.stop(); this.state = 'select'; this.showCard(); }
+        else if (e.code === 'KeyQ') { this.audio.stop(); this.go({ name: 'select' }); }
         return;
       }
       if (this.state === 'result' && e.code === 'KeyR') { this.start(); return; }
       if (e.code === 'Space') { this.click(); return; }
-      if (this.state === 'ready' && e.code === 'Escape') { this.state = 'select'; this.showCard(); return; }
+      if (this.state === 'ready' && e.code === 'Escape') { this.go({ name: 'select' }); return; }
       if (this.state !== 'ready') return;
       if (e.code === 'ArrowUp') this.cycleDiff(1);
       else if (e.code === 'ArrowDown') this.cycleDiff(-1);
@@ -252,7 +350,7 @@ export class Game {
 
   private click() {
     if (this.state === 'ready') this.start();
-    else if (this.state === 'result') { this.state = 'select'; this.showCard(); }
+    else if (this.state === 'result') this.go({ name: 'select' });
   }
 
   private async removeSelected() {
@@ -402,9 +500,9 @@ export class Game {
       }
     }
     await this.refreshLibrary();
-    this.state = added || back === 'select' ? 'select' : back;
     this.selIdx = added ? 1 : this.selIdx;   // newest import sits right after the built-in
-    this.showCard();
+    if (added || back === 'select') this.go({ name: 'select' });
+    else { this.state = back; this.showCard(); }
   }
 
   /* ──────── online catalogue ──────── */
@@ -444,7 +542,7 @@ export class Game {
       if (e.key === 'ArrowDown') this.onlineSel = Math.min(this.online.length - 1, this.onlineSel + 1);
       else if (e.key === 'ArrowUp') this.onlineSel = Math.max(0, this.onlineSel - 1);
       else if (e.key === 'Enter') { void this.chooseOnline(this.onlineSel); return; }
-      else if (e.key === 'Escape') { this.state = 'select'; this.showCard(); return; }
+      else if (e.key === 'Escape') { this.go({ name: 'select' }); return; }
       else if (e.key === 'F5') { e.preventDefault(); void this.refreshCatalog(); return; }
       else if (e.key === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void this.saveOnline(this.onlineSel); return; }
       else return;
@@ -518,36 +616,18 @@ export class Game {
     }
   }
 
-  private async chooseOnline(i: number) {
+  private chooseOnline(i: number) {
     const entry = this.online[i];
     if (!entry) return;
     this.onlineSel = i;
-    this.state = 'loading';
-    this.hud.showCard(`<h1>载入中</h1><h2>${escapeHtml(entry.title)}</h2>`);
-    try {
-      await this.play(await fetchEntrySong(entry), `adxdl:${entry.id}`);
-    } catch (err) {
-      this.state = 'online';
-      this.showOnline(`载入失败：${(err as Error).message}`);
-      return;
-    }
-    this.showCard();
+    this.go({ name: 'play', id: `adxdl:${entry.id}` });
   }
 
-  private async choose(i: number) {
+  private choose(i: number) {
     const entry = this.entries[i];
     if (!entry) return;
     this.selIdx = i;
-    this.state = 'loading';
-    this.hud.showCard(`<h1>载入中</h1><h2>${escapeHtml(entry.title)}</h2>`);
-    try {
-      await this.play(await readAdxFileOfEntry(entry), entry.id);
-    } catch (err) {
-      this.state = 'select';
-      this.hud.showCard(`<h1>载入失败</h1><h2>${escapeHtml((err as Error).message)}</h2>`);
-      return;
-    }
-    this.showCard();
+    this.go({ name: 'play', id: entry.id });
   }
 
   private cycleDiff(d: number) {
@@ -631,9 +711,11 @@ export class Game {
   private finish() {
     this.audio.stop();
     this.renderer.setIsPlaying(false);
-    this.state = 'result';
     this.hud.setCombo(0);
     this.newRecord = false;
+    /* the result is addressable, so a refresh (or a shared link) keeps the run in front of you */
+    if (this.entryId) this.go({ name: 'result', id: this.entryId });
+    else this.state = 'result';
     const judge = this.judge;
     if (!judge) return this.showCard();
     const total = Object.values(judge.counts).reduce((a, b) => a + b, 0);
@@ -659,6 +741,12 @@ export class Game {
   private frame() {
     if (this.state === 'calibrate') { this.updateCalibration(); return; }
     if (this.state === 'paused') { this.renderAt(this.pausedAt); return; }
+    if (this.state === 'ready' && serial.status === 'on') {
+      /* the console readout is live; the rest of the card only redraws on changes */
+      const now = performance.now();
+      if (now - this.panelTick > 500) { this.panelTick = now; this.showCard(); }
+      return;
+    }
     if (this.state === 'countdown') {
       const left = this.countUntil - performance.now();
       if (left <= 0) { this.resumeNow(); return; }
@@ -714,17 +802,23 @@ export class Game {
   /* ──────── offset calibration ──────── */
 
   private startCalibration() {
+    if (!this.entryId) return;
+    this.go({ name: 'calibrate', id: this.entryId });
+  }
+
+  /** Metronome setup; reached through the route so the card and the URL agree. */
+  private beginCalibration() {
     const ctx = this.audio.context;
     if (!ctx) return;
     this.audio.stop();
     this.state = 'calibrate';
     this.calib = { clicks: [], next: ctx.currentTime + 0.8, taps: [] };
+    this.showCard();
   }
 
   private endCalibration() {
     this.calib = null;
-    this.state = 'ready';
-    this.showCard();
+    this.go({ name: 'play', id: this.entryId });
   }
 
   private applyCalibration() {
@@ -843,6 +937,9 @@ export class Game {
     return `${this.offset >= 0 ? '+' : ''}${(this.offset * 1000).toFixed(0)}ms`;
   }
 }
+
+/** The one game instance: the routes are a thin shell around it. */
+export const game = new Game();
 
 /** The entry's loader is async; this keeps the call site flat. */
 async function readAdxFileOfEntry(entry: Entry): Promise<AdxSong> {

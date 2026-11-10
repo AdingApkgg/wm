@@ -1,9 +1,11 @@
 import { fileURLToPath } from 'node:url';
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
+  plugins: [react()],
   /* workspace packages are TS source, so point at them directly instead of pre-bundling */
   resolve: {
     alias: [
@@ -13,5 +15,14 @@ export default defineConfig({
       { find: /^@wmai\/chart-engine\//, replacement: `${r('../../packages/chart-engine')}/` },
     ],
   },
-  server: { port: Number(process.env.PORT) || 3000, host: true },
+  server: {
+    port: Number(process.env.PORT) || 3000,
+    host: true,
+    /* tunneled origins (cloudflared) are not localhost, so vite has to be told they are ours;
+       leading dot = any subdomain, and preview needs its own copy (astro server.allowedHosts spec) */
+    allowedHosts: ['.trycloudflare.com', '.saop.cc', 'localhost'],
+  },
+  preview: {
+    allowedHosts: ['.trycloudflare.com', '.saop.cc', 'localhost'],
+  },
 });

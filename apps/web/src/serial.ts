@@ -54,6 +54,16 @@ export class SerialPanel {
 
   get rateHz() { return this.rate.hz; }
   get junk() { return this.parser.junk; }
+  /** Parsed frames so far — the number to watch when nothing else seems to happen. */
+  get framesRead() { return this.frames; }
+  /** USB ids of the open port, so a wrong picker choice is visible at a glance. */
+  get label(): string {
+    const info = this.port?.getInfo?.();
+    if (!info?.usbVendorId) return '';
+    const hex = (n?: number) => (n ?? 0).toString(16).padStart(4, '0');
+    return `${hex(info.usbVendorId)}:${hex(info.usbProductId)}`;
+  }
+  get heldCount() { return this.down.size; }
 
   private set(status: SerialStatus, error = '') {
     this.status = status;

@@ -10,7 +10,7 @@ Built on the renderer from [maimai-prober-frontend](https://github.com/Lxns-Netw
 ## Layout
 
 ```
-apps/web               Vite + PixiJS front end: song select, play, result, import, online catalogue
+apps/web               Vite + React front end: router shell, song select, play, result, import, online catalogue
 packages/chart-engine  vendored chart parser, renderer and effects (upstream code, import paths only)
 packages/gameplay      headless judgment: playables, sensor pads, slide geometry, slide tracing
 packages/audio         track clock and sound effects on one AudioContext
@@ -35,6 +35,23 @@ online catalogue.
 
 Controls: <kbd>Q W E</kbd> / <kbd>A D</kbd> / <kbd>Z X C</kbd> for the eight buttons, drag for slides,
 <kbd>Esc</kbd> to pause, <kbd>K</kbd> to calibrate the offset.
+
+## Routes
+
+Screens are addresses, so refresh, back/forward and shared links work:
+
+| Path | Screen |
+| --- | --- |
+| `/` | song list |
+| `/online` | online catalogue |
+| `/play/<id>` | a song (`builtin:demo`, a library id, or `url:<url>` for a remote package) |
+| `/play/<id>/calibrate` | offset calibration for that song |
+| `/result/<id>` | the result of the run still in memory; on a fresh load it falls back to `/play/<id>` |
+
+The game stays one long-lived instance — `apps/web/src/routes.tsx` only maps the URL onto
+`Game.applyRoute()` and back through an injected navigator. In-run phases (ready → playing → paused)
+are internal: the URL names the song, not the phase, so refreshing never drops you into a half-judged
+run. `?song=<folder>` and `?adx=<url>` are kept as legacy deep links and rewritten to `/play/...`.
 
 ## Notes
 
