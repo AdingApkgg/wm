@@ -12,11 +12,24 @@ function spokeAreas(button: number): Area[] {
   return [`A${button}` as Area, `B${button}` as Area];
 }
 
+export type InputSource = 'keyboard' | 'pointer' | 'serial';
+
+/** Observational metadata only: receivedAt is local handler entry time, not a hardware scan time.
+ * queuedAt is sampled after input processing, immediately before queuing the derived presses.
+ * eventAt is the raw positive finite DOM timestamp (otherwise NaN), or the caller's serial receipt
+ * timestamp unchanged, including an explicit zero. It never uses the grading timestamp fallback. */
+export interface PressTiming { source: InputSource; eventAt: number; receivedAt: number; queuedAt: number }
+
+function domEventAt(timeStamp: number): number {
+  return Number.isFinite(timeStamp) && timeStamp > 0 ? timeStamp : NaN;
+}
+
 /** A press with the timestamp it actually happened at — judging a press at frame time alone throws
  *  away up to a frame of accuracy, which is a lot next to a 16.7 ms window. */
-export interface Press<T> { value: T; at: number }
+export interface Press<T> { value: T; at: number; timing?: PressTiming }
 
 export class InputManager {
+  public captureLatency = false;
   private keys = new Set<string>();
   /** live pointers → the sensor they are currently over */
   private pointers = new Map<number, Area | null>();
@@ -42,12 +55,15 @@ export class InputManager {
     }
 
     window.addEventListener('keydown', (e) => {
+      const receivedAt = this.captureLatency ? performance.now() : undefined;
       const btn = KEY_MAP[e.code];
       if (!btn || this.keys.has(e.code)) return;
       this.keys.add(e.code);
       const at = e.timeStamp || performance.now();
-      this.buttonQueue.push({ value: btn, at });
-      for (const a of spokeAreas(btn)) this.areaQueue.push({ value: a, at });
+      const timing = receivedAt !== undefined
+        ? { timing: { source: 'keyboard' as const, eventAt: domEventAt(e.timeStamp), receivedAt, queuedAt: performance.now() } } : {};
+      this.buttonQueue.push({ value: btn, at, ...timing });
+      for (const a of spokeAreas(btn)) this.areaQueue.push({ value: a, at, ...timing });
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
 
@@ -60,25 +76,35 @@ export class InputManager {
     };
 
     canvas.addEventListener('pointerdown', (e) => {
+      const receivedAt = this.captureLatency ? performance.now() : undefined;
       e.preventDefault();
       /* synthetic pointers (tests, autoplay) have no capture target — not fatal */
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       const { area, x, y } = at(e);
       const when = e.timeStamp || performance.now();
       this.pointers.set(e.pointerId, area);
-      if (area) this.areaQueue.push({ value: area, at: when });
       /* the outer ring doubles as the eight buttons; only a fresh press counts */
       const L = this.layout();
-      if (isOuter(x, y, L)) this.buttonQueue.push({ value: buttonAt(x, y, L), at: when });
+      const button = isOuter(x, y, L) ? buttonAt(x, y, L) : null;
+      const timing = receivedAt !== undefined && (area || button !== null)
+        ? { timing: { source: 'pointer' as const, eventAt: domEventAt(e.timeStamp), receivedAt, queuedAt: performance.now() } } : {};
+      if (area) this.areaQueue.push({ value: area, at: when, ...timing });
+      if (button !== null) this.buttonQueue.push({ value: button, at: when, ...timing });
     });
 
     /* dragging across sensors is how slides get traced — no button presses here */
     canvas.addEventListener('pointermove', (e) => {
+      const receivedAt = this.captureLatency ? performance.now() : undefined;
       if (!this.pointers.has(e.pointerId)) return;
       const { area } = at(e);
       if (area !== this.pointers.get(e.pointerId)) {
         this.pointers.set(e.pointerId, area);
-        if (area) this.areaQueue.push({ value: area, at: e.timeStamp || performance.now() });
+        if (area) {
+          const when = e.timeStamp || performance.now();
+          const timing = receivedAt !== undefined
+            ? { timing: { source: 'pointer' as const, eventAt: domEventAt(e.timeStamp), receivedAt, queuedAt: performance.now() } } : {};
+          this.areaQueue.push({ value: area, at: when, ...timing });
+        }
       }
     });
 
@@ -118,15 +144,19 @@ export class InputManager {
 
   /**
    * A console sensor going down. The console reports whole-panel snapshots at ~100 Hz, so the app
-   * diffs them and calls this only on a transition; `at` is the frame's arrival time.
+   * diffs them and calls this only on a transition; `at` is the caller's frame arrival time, preserved
+   * unchanged. Diagnostic receivedAt is local entry time, not the device's hardware scan time.
    */
   panelDown(area: Area, at: number) {
+    const receivedAt = this.captureLatency ? performance.now() : undefined;
     const pad = padOf(area);
     const n = (this.panel.get(pad) ?? 0) + 1;
     this.panel.set(pad, n);
     if (n > 1) return;
-    this.areaQueue.push({ value: pad, at });
-    if (this.panelButtons && pad[0] === 'A') this.buttonQueue.push({ value: parseInt(pad.slice(1), 10), at });
+    const timing = receivedAt !== undefined
+      ? { timing: { source: 'serial' as const, eventAt: at, receivedAt, queuedAt: performance.now() } } : {};
+    this.areaQueue.push({ value: pad, at, ...timing });
+    if (this.panelButtons && pad[0] === 'A') this.buttonQueue.push({ value: parseInt(pad.slice(1), 10), at, ...timing });
   }
 
   panelUp(area: Area) {

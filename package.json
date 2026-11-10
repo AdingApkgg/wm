@@ -14,6 +14,7 @@
     "test:unit": "vitest run --project unit --project views --project storage-browser",
     "test:property": "vitest run --project unit .property.test.ts",
     "test:storage": "vitest run --project unit --project storage-browser storage",
+    "test:latency": "vitest run --project unit --project views --project e2e latency",
     "test:hud": "vitest run --project 'hud-*'",
     "test:e2e": "vitest run --project e2e",
     "test:browser": "vitest run --project views --project storage-browser --project 'hud-*' --project e2e",

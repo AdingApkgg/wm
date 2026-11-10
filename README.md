@@ -118,6 +118,7 @@ changed by this test-runner setup.
 - `bun run test:unit`: pure Node tests, generated views and native IndexedDB checks in Browser Mode.
 - `bun run test:storage`: storage integration/model tests plus their native Chromium counterparts.
 - `bun run test:property`: bounded fast-check properties for storage, serial packets, timing and scores.
+- `bun run test:latency`: input metadata, bounded latency statistics, native views and full-app diagnostics.
 - `bun run test:hud`: HUD behavior at 320px in normal/reduced-motion Browser Mode projects.
 - `bun run test:e2e`: full app workflows with a managed Vite server and fresh context per case.
 - `bun run test:browser`: all view/native-storage/HUD/E2E browser checks.
@@ -253,6 +254,43 @@ in memory; there is no score-storage or preference migration. `calibration.brows
 no-write boundary, trial provenance, coverage, pause rejection, live-baseline changes, original note
 counts, serial-status-only redraw behavior, and narrow/landscape controls. No real controller port
 or deferred hardware sensor-order verification is exercised by these checks.
+
+## Software input-latency diagnostics
+
+**延迟诊断** on ready/result screens is opt-in and defaults off after a reload. Its switch applies to
+subsequent runs, is held only in memory, and cannot change during play/pause/count-in. Opening it does
+not start playback, change A/B, offset, guide/hit preferences, or request a controller connection.
+Collection resets at each start/restart and when a new chart loads; pause/count-in does not drain inputs
+into this report. The static report is never redrawn on every gameplay frame.
+
+The observer separates handler entry → beginning of enqueue, enqueue → the frame's original clock
+sample, frame sample → synchronous consumption, and the consumption call's duration. Sound stages are
+consumption → first directly triggered sound call, that call's duration, and event → call return. It
+also records the first synchronous judgment callback separately: this callback may follow the sound
+call, and hold-tail/timeout callbacks must not be attributed to a previous head input. Other voices
+triggered by the same consumption still play normally but are not extra latency samples. Guide and
+metronome scheduling are not mixed into these input-driven metrics.
+
+The 512 most recent valid **queue entries**, not physical gestures, form a bounded overwrite
+window. Keyboard/pointer/serial and button/area counts describe that window: one physical input may
+produce multiple entries. N is per metric; P50/P95 use empirical nearest-rank quantiles, MAX is the
+window maximum, and no samples display `—`, not zero. The full-run counters are labelled separately.
+Missing/reversed clock observations are not clamped to zero. Raw DOM timestamps are kept separately
+from the unchanged grading timestamp fallback; unavailable/incompatible event origins are excluded
+from event-based intervals without discarding independently valid queue timings.
+
+A successful sound sample means the existing `SoundBank.play` returned a node while the context was
+running—not that a speaker was heard. Muted hits, missing buffers and non-running contexts are shown
+separately, not counted as zero-latency output. `baseLatency` and `outputLatency` retain separate browser
+reports, with unknown values distinct from reported zero, and are never added to the input timings as
+an end-to-ear measurement. See the [MDN baseLatency](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/baseLatency)
+and [outputLatency](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/outputLatency) definitions.
+
+These are software-path observations with browser-limited clock precision and some profiling overhead.
+They exclude unobserved sensor scanning, USB/system input transit and physical headphone/speaker output;
+serial timestamps begin at JavaScript receipt. Automated/synthetic fixtures prove the bookkeeping and
+regressions, not hardware feel. Judgment windows, grading clocks, input geometry, the audio backend and
+vendored engine are unchanged; this phase does not optimize or replace the input/audio pipeline.
 
 ## Production
 

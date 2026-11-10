@@ -36,14 +36,14 @@ export default defineConfig({
         test: {
           name: 'unit', environment: 'node',
           include: ['packages/*/test/**/*.test.ts', 'apps/web/test/**/*.test.ts', 'test/**/*.test.ts'],
-          exclude: ['apps/web/test/calibration-guide.test.ts', '**/*.browser.test.ts'],
+          exclude: ['apps/web/test/calibration-guide.test.ts', 'apps/web/test/latency-view.test.ts', '**/*.browser.test.ts'],
           testTimeout: 20_000,
         },
       },
       {
         extends: true,
         test: {
-          name: 'views', include: ['apps/web/test/calibration-guide.test.ts'],
+          name: 'views', include: ['apps/web/test/calibration-guide.test.ts', 'apps/web/test/latency-view.test.ts'],
           browser: browser(),
         },
       },

@@ -144,6 +144,7 @@ const CSS = `
 .wmai-card .wmai-result-table thead th { color:#6cf; font-weight:700; }
 .wmai-card .wmai-result-table tbody th { color:#cde; text-align:left; }
 .wmai-result-details:focus-visible { outline:1px solid #6cf; outline-offset:2px; }
+.wmai-latency-details summary { box-sizing:border-box; min-height:44px; padding-block:12px; cursor:pointer; }
 /* Static error distribution; all sizing stays inside its result subpanel. */
 .wmai-hist-chart { width:100%; max-width:100%; min-width:0; margin:0; text-align:left;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }

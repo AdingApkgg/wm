@@ -17,6 +17,8 @@ import {
   type JudgeSession,
   type Judgment,
   type Layout,
+  type InputSource,
+  type Press,
   type Playable,
   JudgeSession as Session,
   areaCenter,
@@ -36,6 +38,8 @@ import { guideTimes } from './guide-events';
 import { type ResultTimingReport, type RunSettings, timingDetailsHtml, timingDistributionHtml, timingSummaryHtml } from './result-timing';
 import { calibrationAdvice, type CalibrationGoal } from './calibration-advice';
 import { calibrationResultHtml, calibrationSetupHtml } from './calibration-guide';
+import { LatencyRecorder, type LatencySample } from './input-latency';
+import { latencyHtml } from './latency-view';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -137,6 +141,10 @@ export class Game {
   private timingReport: ResultTimingReport | null = null;
   private resultPanel: 'summary' | 'details' | 'histogram' | 'calibration' = 'summary';
   private calibrationGuideOpen = false;
+  private latency = new LatencyRecorder();
+  private latencyEnabled = false;
+  private latencyOpen = false;
+  private activeLatency: LatencySample | null = null;
   private pausedAt = 0;
   private countUntil = 0;
   private catalog: Catalog | null = null;
@@ -272,6 +280,7 @@ export class Game {
     this.sceneOpen = false;
     this.timingOpen = false;
     this.calibrationGuideOpen = false;
+    this.latencyOpen = false;
     if (s.name !== 'result') this.resultPanel = 'summary';
     this.guide.stop();
     this.catalogVersion++;
@@ -366,6 +375,11 @@ export class Game {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
+      if (this.latencyOpen) {
+        if (e.code === 'Escape') { this.latencyOpen = false; this.showCard(); e.preventDefault(); }
+        else if (e.code === 'KeyR' && this.state === 'result') this.start();
+        return;
+      }
       if (this.calibrationGuideOpen && this.state === 'ready') {
         if (e.code === 'Escape') { this.calibrationGuideOpen = false; this.showCard(); e.preventDefault(); }
         return;
@@ -428,7 +442,11 @@ export class Game {
         return;
       }
       if (this.state === 'result' && e.code === 'KeyR') { this.start(); return; }
-      if (e.code === 'Space') { this.click(); return; }
+      if (e.code === 'Space') {
+        // Native control activation must win over the whole-screen start/exit shortcut.
+        if (e.target instanceof Element && e.target.closest('button, input, select, textarea, a[href], summary, [role="button"], [contenteditable="true"]')) return;
+        this.click(); return;
+      }
       if (this.state === 'ready' && e.code === 'Escape') {
         if (this.sceneOpen) { this.sceneOpen = false; this.showCard(); }
         else this.go({ name: 'select' });
@@ -452,7 +470,7 @@ export class Game {
   }
 
   private click() {
-    if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
+    if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen && !this.latencyOpen) this.start();
     else if (this.state === 'result') this.go({ name: 'select' });
   }
 
@@ -463,13 +481,22 @@ export class Game {
   private act(a: string) {
     switch (a) {
       case 'backdrop':
+        if (this.latencyOpen) { this.latencyOpen = false; this.showCard(); return; }
         if (this.state === 'ready' && this.calibrationGuideOpen) { this.calibrationGuideOpen = false; this.showCard(); return; }
         if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
         else if (this.state === 'result' && this.resultPanel !== 'summary') { this.resultPanel = 'summary'; this.showCard(); }
         else if (this.state === 'result' || this.state === 'paused') this.quit();
         return;
       case 'pause': if (this.state === 'playing') this.pause(); return;
-      case 'start': if (this.state === 'ready') this.start(); return;
+      case 'start': if (this.state === 'ready' && !this.latencyOpen) this.start(); return;
+      case 'latency':
+        if (this.state === 'ready' || this.state === 'result') {
+          this.sceneOpen = this.timingOpen = this.calibrationGuideOpen = false;
+          this.latencyOpen = true; this.showCard();
+        }
+        return;
+      case 'latencyclose': this.latencyOpen = false; this.showCard(); return;
+      case 'latencytoggle': if (this.latencyOpen) this.setLatencyDiagnostics(!this.latencyEnabled); return;
       case 'resultdetails': if (this.state === 'result' && this.timingReport) { this.resultPanel = 'details'; this.showCard(); } return;
       case 'resulthistogram': if (this.state === 'result' && this.timingReport) { this.resultPanel = 'histogram'; this.showCard(); } return;
       case 'resultsummary': this.resultPanel = 'summary'; this.showCard(); return;
@@ -668,6 +695,9 @@ export class Game {
     this.timingReport = null;
     this.resultPanel = 'summary';
     this.calibrationGuideOpen = false;
+    this.latencyOpen = false;
+    this.latency.reset();
+    this.activeLatency = null;
     this.hud.setBackground(song.bgUrl ?? null);
     this.hud.setCombo(0);
     this.hud.setScore('');
@@ -930,6 +960,17 @@ export class Game {
 
   get resultTiming(): ResultTimingReport | null { return this.timingReport; }
 
+  get inputLatency() { return this.latency.snapshot(); }
+
+  /** Run-local, opt-in instrumentation; never persisted or changed during an active run. */
+  setLatencyDiagnostics(enabled: boolean): boolean {
+    if (this.state !== 'ready' && this.state !== 'result') return false;
+    this.latencyEnabled = enabled;
+    this.input.captureLatency = enabled;
+    this.showCard();
+    return true;
+  }
+
   private currentRunSettings(): RunSettings {
     return {
       a: this.judgeA / 10, b: this.judgeB / 10, offsetMs: this.offset * 1000,
@@ -960,6 +1001,10 @@ export class Game {
     this.runNoteCounts = Object.freeze({ total: this.notes.length, keys: this.keyHeadCount() });
     this.runSettingsChanged = false;
     this.runPaused = false;
+    this.latency.reset();
+    this.activeLatency = null;
+    this.latencyOpen = false;
+    this.input.captureLatency = this.latencyEnabled;
     this.timingReport = null;
     this.resultPanel = 'summary';
     this.sceneOpen = false;
@@ -992,12 +1037,13 @@ export class Game {
         isAreaHeld: (a) => this.input.isAreaHeld(a),
       },
       hooks: {
-        onSound: (sound: HitSound) => { if (this.hitEnabled) this.sfx.play(sound); },
+        onSound: (sound: HitSound) => this.playHitSound(sound),
         onConsume: (n, starHeadOnly) => {
           if (starHeadOnly) this.starGone.add(n.src);
           else this.consumed.add(n.src);
         },
         onJudgment: (n, j, early, absD) => {
+          if (this.activeLatency) this.activeLatency.judgmentAt ??= performance.now();
           if (j !== 'miss') this.hitOk.add(n.src);
           this.showJudgment(j, n, early, absD);
         },
@@ -1086,7 +1132,7 @@ export class Game {
         if (saved && (!known || rec.ach > known.ach)) this.scores.set(key, rec);
         if (this.judge !== judge) return; // A previous run's delayed save cannot decorate a new result.
         this.newRecord = saved && (!prev || rec.ach > prev.ach);
-        if (this.state === 'result') this.showCard();
+        if (this.state === 'result' && !this.latencyOpen) this.showCard();
       }).catch(() => { /* storage denied — the run still stands */ });
     }
     this.showCard();
@@ -1100,7 +1146,7 @@ export class Game {
     if (this.state === 'ready' && serial.status === 'on') {
       /* the console readout is live; the rest of the card only redraws on changes */
       const now = performance.now();
-      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen && !this.timingOpen && !this.calibrationGuideOpen) this.showCard(); }
+      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen && !this.timingOpen && !this.calibrationGuideOpen && !this.latencyOpen) this.showCard(); }
       return;
     }
     if (this.state === 'countdown') {
@@ -1122,8 +1168,15 @@ export class Game {
     const ctx = this.audio.context;
     if (this.guideEnabled && this.audio.playing && ctx) this.guide.update(t, this.audio.outputTime, ctx.currentTime);
 
-    for (const p of this.input.flushButtons()) judge.pressButton(p.value, t - (now - p.at) / 1000);
-    for (const p of this.input.flushAreas()) judge.pressArea(p.value, t - (now - p.at) / 1000);
+    if (this.latencyEnabled) {
+      for (const p of this.input.flushButtons()) this.observePress(p, 'button', now,
+        () => judge.pressButton(p.value, t - (now - p.at) / 1000));
+      for (const p of this.input.flushAreas()) this.observePress(p, 'area', now,
+        () => judge.pressArea(p.value, t - (now - p.at) / 1000));
+    } else {
+      for (const p of this.input.flushButtons()) judge.pressButton(p.value, t - (now - p.at) / 1000);
+      for (const p of this.input.flushAreas()) judge.pressArea(p.value, t - (now - p.at) / 1000);
+    }
     judge.advance(t, dt);
 
     this.renderField(raw);
@@ -1135,6 +1188,41 @@ export class Game {
       this.endTimer += dt;
       if (this.endTimer >= 1.5) this.finish();
     }
+  }
+
+  /** Observe, never replace, the existing timestamp-corrected synchronous judge dispatch. */
+  private observePress<T>(p: Press<T>, lane: LatencySample['lane'], frameAt: number, dispatch: () => void) {
+    const consumedAt = performance.now();
+    const sample: LatencySample = {
+      // Missing legacy metadata is rejected by the recorder, not by the judgment path.
+      source: p.timing?.source as InputSource, lane, eventAt: p.timing?.eventAt ?? NaN,
+      receivedAt: p.timing?.receivedAt ?? NaN, queuedAt: p.timing?.queuedAt ?? NaN,
+      frameAt, consumedAt, finishedAt: consumedAt,
+    };
+    this.activeLatency = sample;
+    try { dispatch(); }
+    finally {
+      this.activeLatency = null;
+      sample.finishedAt = performance.now();
+      this.latency.record(sample);
+    }
+  }
+
+  private playHitSound(sound: HitSound) {
+    const sample = this.activeLatency;
+    if (!this.latencyEnabled || !sample || sample.sound) {
+      if (this.latencyEnabled && !sample) this.latency.unpairedSound();
+      if (this.hitEnabled) this.sfx.play(sound);
+      return;
+    }
+    if (!this.hitEnabled) { sample.sound = { status: 'muted' }; return; }
+    const calledAt = performance.now();
+    const node = this.sfx.play(sound);
+    const returnedAt = performance.now();
+    sample.sound = {
+      status: !node ? 'unavailable' : this.audio.context?.state === 'running' ? 'scheduled' : 'not-running',
+      calledAt, returnedAt,
+    };
   }
 
   /** Draw the field at a raw audio time, judging nothing — used while paused and counting in. */
@@ -1248,6 +1336,9 @@ export class Game {
       return;
     }
     if (this.state === 'select') return this.showSelect();
+    if (this.latencyOpen && (this.state === 'ready' || this.state === 'result')) {
+      this.showLatency(); return;
+    }
     if (this.state === 'ready') {
       if (this.calibrationGuideOpen) {
         this.hud.showCard(calibrationSetupHtml(this.currentRunSettings(), this.keyHeadCount()));
@@ -1280,6 +1371,7 @@ export class Game {
         { label: '音押 / 目押', act: 'timing' },
         { label: '画面设置', act: 'scene' },
         { label: '校准', act: 'calib' }, { label: '校准向导', act: 'calibrationguide' },
+        { label: '延迟诊断', act: 'latency' },
         { label: '返回', act: 'back' },
       ]);
       return;
@@ -1342,11 +1434,25 @@ export class Game {
         { label: '判定详情', act: 'resultdetails' },
         { label: '误差分布', act: 'resulthistogram' },
         { label: '校准向导', act: 'calibrationguide' },
+        { label: '延迟诊断', act: 'latency' },
         { label: '返回选歌', act: 'back' },
       ]);
       return;
     }
     this.hud.showCard(null);
+  }
+
+  private showLatency() {
+    const ctx = this.audio.context;
+    const ms = (value: number | undefined) => typeof value === 'number' && value >= 0
+      && Number.isFinite(value * 1000) ? value * 1000 : null;
+    this.hud.showCard(latencyHtml(this.inputLatency, this.latencyEnabled, {
+      state: ctx?.state ?? 'unavailable', baseMs: ms(ctx?.baseLatency), outputMs: ms(ctx?.outputLatency),
+    }))?.classList.add('wmai-result-main-card');
+    this.hud.setActions([
+      { label: this.latencyEnabled ? '下局关闭采集' : '下局开启采集', act: 'latencytoggle', pri: !this.latencyEnabled },
+      { label: '返回', act: 'latencyclose' },
+    ]);
   }
 
   private showTimingSettings() {
