@@ -9,12 +9,16 @@ export type RunSettings = {
   speed: number;
   guide: boolean;
   hit: boolean;
+  /** Chosen before a new trial starts; absent for ordinary gameplay. */
+  calibrationGoal?: 'rhythm' | 'visual';
 };
 
 export type ResultTimingReport = {
   groups: Record<Kind, TimingSummary>;
   /** The joint sample population of tap + hold + slide-head only. */
   keys: TimingSummary;
+  /** All chart key heads, including missed ones, for sampling-coverage checks. */
+  keyNoteCount?: number;
   /** Absent only for in-memory reports made before histogram collection was added. */
   keyHistogram?: TimingHistogram;
   total: TimingSummary;
@@ -99,6 +103,7 @@ export function timingDetailsHtml(report: ResultTimingReport): string {
       <p class="wmai-result-note">AVG为平均误差；σ为总体标准差，越小越集中，但样本少勿武断。N&lt;2时σ显示—。</p>
       <section class="wmai-result-settings" aria-label="开局设置快照">
         <h3>开局设置快照</h3>
+        <p>开局用途：${s.calibrationGoal === 'rhythm' ? '音押试跑' : s.calibrationGoal === 'visual' ? '目押试跑' : '普通游玩（未指定校准基准）'}</p>
         <p>A ${decimal(s.a, true)} 帧 · B ${decimal(s.b, true)} 帧</p>
         <p>设备偏移 ${decimal(s.offsetMs, true)} ms · 流速 ${s.speed}</p>
         <p>正解音 ${s.guide ? '开' : '关'} · 击打音 ${s.hit ? '开' : '关'}</p>

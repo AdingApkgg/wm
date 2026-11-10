@@ -147,7 +147,39 @@ from the six-kind table so neither is squeezed above the other on phones.
 
 `apps/web/test/result.browser.js` covers report isolation, replay, empty/partial results and delayed
 saves; `histogram.browser.js` checks frozen key-only data, empty/replayed distributions, navigation,
-and narrow/landscape layout. A guided calibration flow is not implemented in this phase.
+and narrow/landscape layout.
+
+## Guided timing trials
+
+**校准向导** on a song's ready screen separates two declared reference protocols. Select the purpose
+before starting a new trial: **音押试跑** follows the music and evaluates A with B/device offset held
+fixed; **目押试跑** follows the visual judgment target and evaluates B with A/device offset held fixed.
+First fix the equipment/output chain and check the existing metronome-based device offset. That
+measurement includes the player's response, not a hardware-latency ground truth. Guide sounds must
+be manually disabled and the chart must contain at least 30 key heads before trial controls appear.
+Opening the guide never changes settings. Ordinary play/restart does not inherit a trial label.
+
+The run seals its declared purpose and original note totals at start. The result's guide is read-only:
+ordinary or legacy runs cannot be relabelled after finishing. Wmai's own conservative screening—not
+an arcade/MajdataPlay standard—requires at least 30 valid key-head observations, at least 90% key-head
+coverage, population σ ≤30 ms, |AVG| ≤30 ms, complete uninterrupted play, fixed settings and guide
+sounds off. Missing continuity/coverage metadata is not proof that the run was suitable. Comparing
+the current settings to the opening snapshot also prevents reusing a candidate with a changed baseline.
+
+A mean within ±1/600 s keeps the selected axis unchanged. Otherwise a passing trial offers just one
+manual ±0.1 display-frame step (±1.667 ms): positive AVG increases the declared axis, negative AVG
+decreases it. It never applies the full mean, touches the other axis or device offset, or clamps a
+candidate past ±2.0 into a false recommendation. No application control is provided. Change only
+one value manually, then explicitly start another trial under the same conditions. Ordinary `R`
+restart returns to unlabelled gameplay; **音押复测/目押复测** explicitly starts a new labelled trial.
+
+These are coaching heuristics, not a latency diagnosis or proof of accuracy. The app cannot verify
+whether the player actually followed the declared reference or changed physical input equipment.
+Rejected/low-coverage/unstable runs give reasons, not numeric adjustment targets. Reports remain
+in memory; there is no score-storage or preference migration. `calibration.browser.js` covers the
+no-write boundary, trial provenance, coverage, pause rejection, live-baseline changes, original note
+counts, serial-status-only redraw behavior, and narrow/landscape controls. No real controller port
+or deferred hardware sensor-order verification is exercised by these checks.
 
 ## Production
 

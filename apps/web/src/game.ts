@@ -34,6 +34,8 @@ import { type SceneSettings, scenePreferences } from './scene';
 import { JUDGE_UNIT, clampStep, loadTimingPreferences, saveTimingPreferences, timingClocks } from './timing';
 import { guideTimes } from './guide-events';
 import { type ResultTimingReport, type RunSettings, timingDetailsHtml, timingDistributionHtml, timingSummaryHtml } from './result-timing';
+import { calibrationAdvice, type CalibrationGoal } from './calibration-advice';
+import { calibrationResultHtml, calibrationSetupHtml } from './calibration-guide';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -129,10 +131,12 @@ export class Game {
   private scores = new Map<string, ScoreRecord>();
   private newRecord = false;
   private runSettings: RunSettings | null = null;
+  private runNoteCounts: { total: number; keys: number } | null = null;
   private runSettingsChanged = false;
   private runPaused = false;
   private timingReport: ResultTimingReport | null = null;
-  private resultPanel: 'summary' | 'details' | 'histogram' = 'summary';
+  private resultPanel: 'summary' | 'details' | 'histogram' | 'calibration' = 'summary';
+  private calibrationGuideOpen = false;
   private pausedAt = 0;
   private countUntil = 0;
   private catalog: Catalog | null = null;
@@ -267,6 +271,7 @@ export class Game {
     this.loadController = null;
     this.sceneOpen = false;
     this.timingOpen = false;
+    this.calibrationGuideOpen = false;
     if (s.name !== 'result') this.resultPanel = 'summary';
     this.guide.stop();
     this.catalogVersion++;
@@ -361,6 +366,10 @@ export class Game {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
+      if (this.calibrationGuideOpen && this.state === 'ready') {
+        if (e.code === 'Escape') { this.calibrationGuideOpen = false; this.showCard(); e.preventDefault(); }
+        return;
+      }
       if (this.resultPanel !== 'summary' && this.state === 'result') {
         if (e.code === 'Escape') { this.resultPanel = 'summary'; this.showCard(); e.preventDefault(); }
         else if (e.code === 'KeyR') this.start();
@@ -454,6 +463,7 @@ export class Game {
   private act(a: string) {
     switch (a) {
       case 'backdrop':
+        if (this.state === 'ready' && this.calibrationGuideOpen) { this.calibrationGuideOpen = false; this.showCard(); return; }
         if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
         else if (this.state === 'result' && this.resultPanel !== 'summary') { this.resultPanel = 'summary'; this.showCard(); }
         else if (this.state === 'result' || this.state === 'paused') this.quit();
@@ -463,6 +473,17 @@ export class Game {
       case 'resultdetails': if (this.state === 'result' && this.timingReport) { this.resultPanel = 'details'; this.showCard(); } return;
       case 'resulthistogram': if (this.state === 'result' && this.timingReport) { this.resultPanel = 'histogram'; this.showCard(); } return;
       case 'resultsummary': this.resultPanel = 'summary'; this.showCard(); return;
+      case 'calibrationguide':
+        if (this.state === 'ready') { this.sceneOpen = false; this.timingOpen = false; this.calibrationGuideOpen = true; this.showCard(); }
+        else if (this.state === 'result' && this.timingReport) { this.resultPanel = 'calibration'; this.showCard(); }
+        return;
+      case 'calibrationclose': this.calibrationGuideOpen = false; this.showCard(); return;
+      case 'calibrationtiming':
+        if (this.state === 'ready') { this.calibrationGuideOpen = false; this.timingOpen = true; this.showCard(); }
+        return;
+      case 'calibrationready': if (this.state === 'result' && this.entryId) this.go({ name: 'play', id: this.entryId }); return;
+      case 'trialrhythm': this.startCalibrationTrial('rhythm'); return;
+      case 'trialvisual': this.startCalibrationTrial('visual'); return;
       case 'restart': this.start(); return;
       case 'resume': if (this.state === 'paused') this.resume(); return;
       case 'retryload': if (this.state === 'load-error') void this.openSong(this.loadingId); return;
@@ -643,8 +664,10 @@ export class Game {
     this.notes = this.diff.notes;
     this.judge = null;
     this.runSettings = null;
+    this.runNoteCounts = null;
     this.timingReport = null;
     this.resultPanel = 'summary';
+    this.calibrationGuideOpen = false;
     this.hud.setBackground(song.bgUrl ?? null);
     this.hud.setCombo(0);
     this.hud.setScore('');
@@ -920,14 +943,28 @@ export class Game {
     }
   }
 
-  private start() {
-    this.runSettings = Object.freeze(this.currentRunSettings());
+  private keyHeadCount(): number {
+    return this.notes.filter(n => n.kind === 'tap' || n.kind === 'hold' || n.kind === 'slide-head').length;
+  }
+
+  private startCalibrationTrial(goal: CalibrationGoal) {
+    const setup = this.state === 'ready' && this.calibrationGuideOpen;
+    const repeat = this.state === 'result' && this.resultPanel === 'calibration'
+      && this.timingReport?.settings.calibrationGoal === goal;
+    if ((!setup && !repeat) || this.guideEnabled || this.keyHeadCount() < 30) return;
+    this.start(goal);
+  }
+
+  private start(goal?: CalibrationGoal) {
+    this.runSettings = Object.freeze({ ...this.currentRunSettings(), ...(goal ? { calibrationGoal: goal } : {}) });
+    this.runNoteCounts = Object.freeze({ total: this.notes.length, keys: this.keyHeadCount() });
     this.runSettingsChanged = false;
     this.runPaused = false;
     this.timingReport = null;
     this.resultPanel = 'summary';
     this.sceneOpen = false;
     this.timingOpen = false;
+    this.calibrationGuideOpen = false;
     this.guide.setEvents(guideTimes(this.diff));
     // Negative &first events can still land after music start once A/device offset is applied.
     this.guide.reset(-Infinity);
@@ -1010,10 +1047,10 @@ export class Game {
   }
 
   private finish() {
-    const judge = this.judge;
-    if (!judge || !this.runSettings || this.timingReport) return;
+    const judge = this.judge, runCounts = this.runNoteCounts;
+    if (!judge || !this.runSettings || !runCounts || this.timingReport) return;
     const total = Object.values(judge.counts).reduce((a, b) => a + b, 0);
-    const complete = this.notes.length > 0 && total >= this.notes.length;
+    const complete = runCounts.total > 0 && total >= runCounts.total;
     const groups = judge.timing.byKind();
     for (const group of Object.values(groups)) Object.freeze(group);
     const keyKinds = ['tap', 'hold', 'slide-head'] as const;
@@ -1022,6 +1059,7 @@ export class Game {
     this.timingReport = Object.freeze({
       groups: Object.freeze(groups),
       keys: Object.freeze(judge.timing.summary(keyKinds)),
+      keyNoteCount: runCounts.keys,
       keyHistogram: Object.freeze(keyHistogram),
       total: Object.freeze(judge.timing.summary()), settings: this.runSettings,
       settingsChanged: this.runSettingsChanged, interrupted: this.runPaused, complete,
@@ -1039,7 +1077,7 @@ export class Game {
     if (complete && this.entryId) {
       const rec = {
         songId: this.entryId, diff: this.diff.index, ach: judge.achievement(),
-        clear: judge.clearType(), combo: judge.bestCombo, notes: this.notes.length, at: Date.now(),
+        clear: judge.clearType(), combo: judge.bestCombo, notes: runCounts.total, at: Date.now(),
       };
       const key = `${rec.songId}/${rec.diff}`;
       const prev = this.scores.get(key);
@@ -1062,7 +1100,7 @@ export class Game {
     if (this.state === 'ready' && serial.status === 'on') {
       /* the console readout is live; the rest of the card only redraws on changes */
       const now = performance.now();
-      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen && !this.timingOpen) this.showCard(); }
+      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen && !this.timingOpen && !this.calibrationGuideOpen) this.showCard(); }
       return;
     }
     if (this.state === 'countdown') {
@@ -1211,6 +1249,16 @@ export class Game {
     }
     if (this.state === 'select') return this.showSelect();
     if (this.state === 'ready') {
+      if (this.calibrationGuideOpen) {
+        this.hud.showCard(calibrationSetupHtml(this.currentRunSettings(), this.keyHeadCount()));
+        const canStart = !this.guideEnabled && this.keyHeadCount() >= 30;
+        this.hud.setActions([
+          ...(canStart ? [{ label: '音押试跑', act: 'trialrhythm', pri: true }, { label: '目押试跑', act: 'trialvisual' }] : []),
+          { label: '设备偏移', act: 'calib' }, { label: '音押 / 目押', act: 'calibrationtiming' },
+          { label: '关闭', act: 'calibrationclose' },
+        ]);
+        return;
+      }
       if (this.sceneOpen) { this.showSceneSettings(); return; }
       if (this.timingOpen) { this.showTimingSettings(); return; }
       const d = this.diff;
@@ -1231,7 +1279,8 @@ export class Game {
         { label: '流速 +', act: 'spup' }, { label: '流速 −', act: 'spdn' },
         { label: '音押 / 目押', act: 'timing' },
         { label: '画面设置', act: 'scene' },
-        { label: '校准', act: 'calib' }, { label: '返回', act: 'back' },
+        { label: '校准', act: 'calib' }, { label: '校准向导', act: 'calibrationguide' },
+        { label: '返回', act: 'back' },
       ]);
       return;
     }
@@ -1248,6 +1297,18 @@ export class Game {
       return;
     }
     if (this.state === 'result') {
+      if (this.resultPanel === 'calibration' && this.timingReport) {
+        const advice = calibrationAdvice(this.timingReport, this.currentRunSettings());
+        this.hud.showCard(calibrationResultHtml(this.timingReport, advice));
+        const goal = advice.goal;
+        this.hud.setActions([
+          { label: '返回结算', act: 'resultsummary', pri: true },
+          { label: '返回待机', act: 'calibrationready' },
+          ...(goal && !this.guideEnabled && this.keyHeadCount() >= 30
+            ? [{ label: goal === 'rhythm' ? '音押复测' : '目押复测', act: goal === 'rhythm' ? 'trialrhythm' : 'trialvisual' }] : []),
+        ]);
+        return;
+      }
       if (this.resultPanel !== 'summary' && this.timingReport) {
         const histogram = this.resultPanel === 'histogram';
         this.hud.showCard(histogram ? timingDistributionHtml(this.timingReport) : timingDetailsHtml(this.timingReport));
@@ -1280,6 +1341,7 @@ export class Game {
         { label: '再来一次', act: 'restart', pri: true },
         { label: '判定详情', act: 'resultdetails' },
         { label: '误差分布', act: 'resulthistogram' },
+        { label: '校准向导', act: 'calibrationguide' },
         { label: '返回选歌', act: 'back' },
       ]);
       return;

@@ -176,6 +176,16 @@ describe('run snapshot and validity', () => {
     expect(r.complete).toBe(true);
   });
 
+  test('details show the pre-run calibration purpose without relabelling ordinary play', () => {
+    const r = report();
+    expect(text(timingDetailsHtml(r))).toContain('开局用途：普通游玩');
+    expect(r.settings.calibrationGoal).toBeUndefined();
+    r.settings.calibrationGoal = 'rhythm';
+    expect(text(timingDetailsHtml(r))).toContain('开局用途：音押试跑');
+    r.settings.calibrationGoal = 'visual';
+    expect(text(timingDetailsHtml(r))).toContain('开局用途：目押试跑');
+  });
+
   test('details display only the supplied start-of-run snapshot with units and audio choices', () => {
     const r = report();
     Object.freeze(r.settings);

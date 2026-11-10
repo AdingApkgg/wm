@@ -163,6 +163,30 @@ const CSS = `
 .wmai-hist-state { color:#eef; border-left:2px solid #66ccff; padding-left:.6em; }
 .wmai-hist-overflow { display:flex; flex-wrap:wrap; gap:.2em 1em; }
 .wmai-hist-overflow > span { min-width:0; max-width:100%; }
+/* Calibration guide: two references, text-only recommendations, existing result scrolling. */
+.wmai-cal-guide-body { min-width:0; color:#cde; font-size:clamp(12px,1.8cqw,14px);
+  line-height:1.65; overflow-wrap:anywhere; word-break:normal; white-space:normal;
+  font-variant-numeric:tabular-nums; }
+.wmai-cal-guide-body * { box-sizing:border-box; min-width:0; max-width:100%; }
+.wmai-cal-guide-body h3 { margin:0 0 .35em; font-size:1em; font-weight:700; color:#eef; }
+.wmai-cal-guide-body p { margin:.4em 0; }
+.wmai-cal-guide-body ul, .wmai-cal-guide-body ol { margin:.5em 0; padding-left:1.5em; }
+.wmai-cal-guide-body li { margin:.45em 0; padding-left:.1em; }
+.wmai-cal-guide-axes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.9em; }
+.wmai-cal-guide-axis { border-top:2px solid #6cf; padding-top:.5em; }
+.wmai-cal-guide-axis h3 { color:#6cf; font-size:1.15em; }
+.wmai-cal-guide-outcome { margin:.9em 0; padding:.65em .8em; border-left:2px solid #6cf;
+  background:#66ccff0a; color:#eef; }
+.wmai-cal-guide-warning { border-left-color:#ffd76a; background:#ffd76a0a; }
+.wmai-cal-guide-warning h3 { color:#ffd76a; }
+.wmai-cal-guide-candidate { color:#eef; font-weight:700; }
+.wmai-cal-guide-protocol, .wmai-cal-guide-stats, .wmai-cal-guide-snapshot,
+.wmai-cal-guide-safety { margin:.9em 0 0; padding-top:.7em; border-top:1px solid #ffffff1a; }
+.wmai-cal-guide-snapshot h3 { color:#6cf; }
+.wmai-cal-guide-safety { color:#9ab; }
+@container (max-width:480px) {
+  .wmai-cal-guide-axes { grid-template-columns:minmax(0,1fr); gap:.6em; }
+}
 `;
 
 export const JUDGE_COLOR: Record<Judgment, string> = {
