@@ -275,7 +275,7 @@ export class Game {
       if (id.startsWith('url:')) await this.play(await readAdxUrl(id.slice(4)), id);
       else {
         const entry = this.entries.find((e) => e.id === id);
-        const online = entry ? null : this.online.find((e) => `adxdl:${e.id}` === id);
+        const online = entry ? null : await this.onlineById(id);
         if (entry) await this.play(await entry.load(), id);
         else if (online) await this.play(await fetchEntrySong(online), id);
         else if (id.startsWith('builtin:')) await this.loadFolder(id.slice(8));
@@ -582,6 +582,17 @@ export class Game {
   }
 
   /* ──────── online catalogue ──────── */
+
+  /** An `adxdl:` link names a catalogue entry, which need not be in the current 60-row search. */
+  private async onlineById(id: string): Promise<CatalogEntry | null> {
+    if (!id.startsWith('adxdl:')) return null;
+    if (!this.catalog) {
+      try { this.catalog = await loadCatalog(); }
+      catch (err) { throw new Error(`目录载入失败：${(err as Error).message}`); }
+    }
+    const key = id.slice('adxdl:'.length);
+    return this.catalog.entries.find((e) => e.id === key) ?? null;
+  }
 
   private async openOnline() {
     this.state = 'online';
