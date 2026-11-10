@@ -1,5 +1,5 @@
 /**
- * Answer sounds ("正解音"): the click you hear the moment a note is judged.
+ * Synthesised hit/judgement effects, plus a tick for calibration and independent guide playback.
  *
  * Every sound is synthesised here rather than shipped as a sample — maimai's own sounds are not
  * ours to distribute, and a few oscillators cost nothing. Each one is rendered offline once at
@@ -110,7 +110,7 @@ const RECIPES: Record<Sfx, Recipe> = {
       n.start(0);
     },
   },
-  /* calibration metronome: narrow and unambiguous */
+  /* calibration/guide metronome: narrow and unambiguous */
   tick: {
     seconds: 0.05,
     build(ctx) {
@@ -136,20 +136,27 @@ export class SoundBank {
     }));
   }
 
-  /** Fire a sound; `when` is an AudioContext timestamp, 0 meaning right now. */
-  play(name: Sfx, when = 0, gain = 1) {
+  /** Fire a stoppable sound; `when` is an AudioContext timestamp, 0 meaning right now. */
+  play(name: Sfx, when = 0, gain = 1): AudioBufferSourceNode | undefined {
     const ctx = this.ctx;
     const buf = this.buffers.get(name);
     if (!ctx || !buf || !this.out) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
+    let g: GainNode | undefined;
     if (gain === 1) {
       src.connect(this.out);
     } else {
-      const g = ctx.createGain();
+      g = ctx.createGain();
       g.gain.value = gain;
       src.connect(g).connect(this.out);
     }
+    src.onended = () => {
+      src.disconnect();
+      g?.disconnect();
+      src.onended = null;
+    };
     src.start(when || ctx.currentTime);
+    return src;
   }
 }

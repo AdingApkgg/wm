@@ -40,16 +40,34 @@ whole timeline, <kbd>[</kbd> <kbd>]</kbd> and <kbd>,</kbd> <kbd>.</kbd> tune jud
 
 ## Judgment tuning (A / B)
 
-Two per-player alignment values in the arcade's own units (0.1 steps, 0.5 ms each, ±2.0 = ±10 ms),
-shown on the ready card, kept in `localStorage`:
+Open **音押 / 目押** on the ready card. Both adjustments can be used together:
 
-- **A** moves the notes *and* the instant they are judged against — the whole field drifts later
-  together, so note-to-note spacing stays exact.
-- **B** moves only the judged instant, so the notes stay where they are drawn.
+- **A 音押** aligns to the music: move the drawn chart, its guide clicks and the judged instant
+  together. A positive value moves them later relative to the song.
+- **B 目押** aligns judgment to the visible arrival: move only the judged instant. Neither the
+  picture nor the guide clicks move. A positive value accepts a later press.
 
-Neither is a window size: they align <em>when</em> the game listens, which is how the cabinet's
-K/D/A keys work. Both shift by the same amount late, so the total on the ready card is the sum —
-move A to fix a systematic lag, then B to correct the rest without moving the picture.
+The unit is a **60Hz arcade frame**, not the current display's frame: `1.0 = 1/60 s`, one `0.1`
+step is about **1.67 ms**, and ±2.0 spans ±33.33 ms per axis. This matches the
+[AquaMai unit conversion](https://github.com/MuNET-OSS/AquaMai/blob/23dad87676af0ccdf143a9457f71b4044ed6fc64/AquaMai.Mods/GameSettings/JudgeAdjust.cs).
+Neither control changes judgment-window widths. A and B with opposite equal values cancel the
+judgment shift relative to music, while still moving the picture and guide clicks.
+
+**正解音** is a chart-driven synthesized guide tick, independent of actual hits; **击打音** follows
+player actions. Their switches are independent (guide defaults off, hit sound defaults on). Guide
+scheduling uses the output clock, not frame-triggered hits, follows A plus the base device offset,
+and ignores B. Pause/exit cancels pending guide nodes; resuming re-arms from the rewind position.
+Media-stream fallback retains the browser media clock's precision limits. Calibration's metronome
+is separate from both gameplay switches.
+
+The base **device offset** (`-/=`, `K`) stays separate from A/B. Internally:
+`visual = music - deviceOffset - A`, `judge = visual - B`.
+
+Preferences use `localStorage.wmai_judgeab_v2`. Earlier versions incorrectly used 0.5 ms per step:
+legacy text is preserved in `wmai_judgeab_legacy_backup` before A/B reset to zero, and the UI asks
+for recalibration. The old `wmai_judgeab` key is not deleted or overwritten, so rollback still has
+its original values. The notice persists until the user explicitly acknowledges recalibration.
+If storage is unavailable, controls still work for the current session; no backup success is claimed.
 
 ## Routes
 
@@ -82,8 +100,8 @@ never taint it. Hit rings fire on actual successful judgments, not scheduled cha
 shows its label. Reduced-motion users get a short fade. The engine's preview-timed hit effects are
 disabled during gameplay to avoid showing false hits on untouched notes.
 
-Browser integration checks live in `apps/web/test/game.browser.js` (an async Playwright page
-function, run against the dev server on port 3100). They cover retry, cancelled/stale results,
+Browser integration checks live in `apps/web/test/game.browser.js` and `timing.browser.js`
+(async Playwright page functions, run against the dev server on port 3100). They cover retry, cancelled/stale results,
 A-tuning alignment, catalogue refresh ordering/errors, import completion, scene shortcut isolation,
 and preference persistence.
 

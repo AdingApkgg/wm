@@ -8,7 +8,7 @@
  */
 import { MainRenderer } from '@wmai/chart-engine/renderers/MainRenderer';
 import type { Note as MceNote } from '@wmai/chart-engine/types';
-import { AudioEngine, SoundBank } from '@wmai/audio';
+import { AudioEngine, GuideTrack, SoundBank } from '@wmai/audio';
 import {
   type Area,
   type ChartSet,
@@ -31,6 +31,8 @@ import {
 import { TimingTimeline } from '@wmai/chart-engine/core/timing/TimingTimeline';
 import { Hud } from './hud';
 import { type SceneSettings, scenePreferences } from './scene';
+import { JUDGE_UNIT, clampStep, loadTimingPreferences, saveTimingPreferences, timingClocks } from './timing';
+import { guideTimes } from './guide-events';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -48,9 +50,6 @@ import { type ScoreRecord, library, packageId } from './storage';
 
 /* ── Speed: the engine's own 3-9 hi-speed scale ── */
 const SP_MIN = 3, SP_MAX = 9, SP_STEP = 0.5, SP_DEF = 6;
-/** Judgment tuning: 0.1 steps, each worth 0.5 ms, so the ±2.0 range spans ±10 ms. */
-const JUDGE_UNIT = 0.0005, JUDGE_MAX = 20;
-const clampStep = (n: number) => (Number.isFinite(n) ? Math.max(-JUDGE_MAX, Math.min(JUDGE_MAX, Math.round(n))) : 0);
 /** Engine constants: approach time at hi-speed 1.0, and its internal conversion factor. */
 const BASE_APPROACH_MS = 2250, HS_FACTOR = (2 / 3) * 0.9;
 
@@ -103,6 +102,7 @@ export class Game {
 
   private audio = new AudioEngine();
   private sfx = new SoundBank();
+  private guide = new GuideTrack((when) => this.sfx.play('tick', when, 0.22));
   private input = new InputManager();
 
   private set!: ChartSet;
@@ -142,8 +142,12 @@ export class Game {
   private speed = SP_DEF;
   private scene = scenePreferences(null);
   private sceneOpen = false;
+  private timingOpen = false;
+  private guideEnabled = false;
+  private hitEnabled = true;
+  private timingNeedsCalibration = false;
   private offset = 0;
-  /** judgment tuning, in 0.1 ms steps: A moves the notes and the judged instant, B only the instant */
+  /** Integer tenths of a 60Hz arcade frame: A = 音押, B = 目押. */
   private judgeA = 0;
   private judgeB = 0;
   private calib: { clicks: number[]; next: number; taps: number[] } | null = null;
@@ -256,6 +260,8 @@ export class Game {
     this.loadController?.abort();
     this.loadController = null;
     this.sceneOpen = false;
+    this.timingOpen = false;
+    this.guide.stop();
     this.catalogVersion++;
     this.importVersion++;
     this.hud.clearFeedback();
@@ -300,6 +306,7 @@ export class Game {
     this.loadError = '';
     // Audio preparation replaces the old track; it can no longer be re-armed from memory.
     this.entryId = '';
+    this.guide.stop();
     this.audio.stop();
     this.state = 'loading';
     this.showCard();
@@ -347,6 +354,14 @@ export class Game {
 
   private bindKeys() {
     window.addEventListener('keydown', (e) => {
+      if (this.timingOpen) {
+        if (e.code === 'Escape') { this.timingOpen = false; this.showCard(); e.preventDefault(); }
+        else if (e.code === 'BracketLeft') this.changeJudge(-1, 0);
+        else if (e.code === 'BracketRight') this.changeJudge(1, 0);
+        else if (e.code === 'Comma') this.changeJudge(0, -1);
+        else if (e.code === 'Period') this.changeJudge(0, 1);
+        return;
+      }
       if (this.sceneOpen) {
         if (e.code === 'Escape') { this.sceneOpen = false; this.showCard(); e.preventDefault(); }
         return;
@@ -416,7 +431,7 @@ export class Game {
   }
 
   private click() {
-    if (this.state === 'ready' && !this.sceneOpen) this.start();
+    if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
     else if (this.state === 'result') this.go({ name: 'select' });
   }
 
@@ -427,7 +442,7 @@ export class Game {
   private act(a: string) {
     switch (a) {
       case 'backdrop':
-        if (this.state === 'ready' && !this.sceneOpen) this.start();
+        if (this.state === 'ready' && !this.sceneOpen && !this.timingOpen) this.start();
         else if (this.state === 'result' || this.state === 'paused') this.quit();
         return;
       case 'pause': if (this.state === 'playing') this.pause(); return;
@@ -453,6 +468,10 @@ export class Game {
         this.changeJudge(a[1] === 'a' ? dir : 0, a[1] === 'b' ? dir : 0);
         return;
       }
+      case 'timing': if (this.state === 'ready') { this.timingOpen = true; this.showCard(); } return;
+      case 'timingclose': this.timingOpen = false; this.showCard(); return;
+      case 'timingreset': this.setJudgeAB(0, 0); return;
+      case 'timingack': this.timingNeedsCalibration = false; this.saveJudgePreferences(); this.showCard(); return;
       case 'scene': if (this.state === 'ready') { this.sceneOpen = true; this.showCard(); } return;
       case 'sceneclose': this.sceneOpen = false; this.showCard(); return;
       case 'calib': this.startCalibration(); return;
@@ -462,6 +481,7 @@ export class Game {
   }
 
   private quit() {
+    this.guide.stop();
     this.audio.stop();
     this.go({ name: 'select' });
   }
@@ -484,9 +504,12 @@ export class Game {
       if (v >= SP_MIN && v <= SP_MAX) this.speed = v;
       const o = num('wmai_offset');
       if (Number.isFinite(o)) this.offset = o;
-      const ab = (localStorage.getItem('wmai_judgeab') ?? '').split(',').map((x) => parseInt(x, 10));
-      this.judgeA = clampStep(ab[0]);
-      this.judgeB = clampStep(ab[1]);
+      const timing = loadTimingPreferences(localStorage);
+      this.judgeA = timing.a;
+      this.judgeB = timing.b;
+      this.guideEnabled = timing.guide;
+      this.hitEnabled = timing.hit;
+      this.timingNeedsCalibration = timing.needsCalibration;
       this.serialWanted = localStorage.getItem('wmai_serial') === '1';
       this.input.panelButtons = localStorage.getItem('wmai_panelkeys') !== '0';
       try { this.scene = scenePreferences(JSON.parse(localStorage.getItem('wmai_scene') ?? 'null')); }
@@ -496,16 +519,36 @@ export class Game {
 
   private save(k: string, v: number | string) { try { localStorage.setItem(k, String(v)); } catch { /* ignore */ } }
 
-  /** Tuning units are 0.1 of a millisecond-step; ±2.0 is the arcade's whole range. */
+  /** One internal step is 0.1 arcade frame (1/600 second), independent of display FPS. */
   private get shiftA() { return this.judgeA * JUDGE_UNIT; }
   private get shiftB() { return this.judgeB * JUDGE_UNIT; }
 
   private changeJudge(a: number, b: number) {
     this.judgeA = clampStep(this.judgeA + a);
     this.judgeB = clampStep(this.judgeB + b);
-    this.save('wmai_judgeab', `${this.judgeA},${this.judgeB}`);
+    this.saveJudgePreferences();
     if (this.judge) this.judge.lateSec = this.shiftB;
     this.showCard();
+  }
+
+  private saveJudgePreferences() {
+    try {
+      saveTimingPreferences(localStorage, {
+        version: 2, a: this.judgeA, b: this.judgeB,
+        guide: this.guideEnabled, hit: this.hitEnabled, needsCalibration: this.timingNeedsCalibration,
+      });
+    } catch { /* localStorage itself may be unavailable */ }
+  }
+
+  get timingSounds() { return { guide: this.guideEnabled, hit: this.hitEnabled }; }
+
+  setTimingSounds(guide: boolean, hit: boolean) {
+    const changed = this.guideEnabled !== guide;
+    this.guideEnabled = guide;
+    this.hitEnabled = hit;
+    if (!guide) this.guide.stop();
+    else if (changed && this.state === 'playing') this.guide.reset(this.audio.currentTime - this.offset - this.shiftA);
+    this.saveJudgePreferences();
   }
 
   get sceneSettings(): SceneSettings { return { ...this.scene }; }
@@ -535,9 +578,13 @@ export class Game {
   get judgeTuning() { return { a: this.judgeA / 10, b: this.judgeB / 10 }; }
 
   setJudgeAB(a: number, b: number) {
+    const previousA = this.judgeA;
     this.judgeA = clampStep(a * 10);
     this.judgeB = clampStep(b * 10);
-    this.save('wmai_judgeab', `${this.judgeA},${this.judgeB}`);
+    this.saveJudgePreferences();
+    if (previousA !== this.judgeA && this.guideEnabled && this.state === 'playing') {
+      this.guide.reset(this.audio.currentTime - this.offset - this.shiftA);
+    }
     if (this.judge) this.judge.lateSec = this.shiftB;
     this.showCard();
   }
@@ -639,6 +686,7 @@ export class Game {
     this.loadController?.abort();
     this.loadController = null;
     this.catalogVersion++;
+    this.guide.stop();
     this.audio.stop();
     const version = ++this.importVersion;
     const back = this.state === 'loading' || this.state === 'load-error' || this.state === 'importing'
@@ -833,6 +881,10 @@ export class Game {
 
   private start() {
     this.sceneOpen = false;
+    this.timingOpen = false;
+    this.guide.setEvents(guideTimes(this.diff));
+    // Negative &first events can still land after music start once A/device offset is applied.
+    this.guide.reset(-Infinity);
     this.hud.clearFeedback();
     this.lastFrame = 0;
     this.input.flushButtons();
@@ -857,7 +909,7 @@ export class Game {
         isAreaHeld: (a) => this.input.isAreaHeld(a),
       },
       hooks: {
-        onSound: (sound: HitSound) => this.sfx.play(sound),
+        onSound: (sound: HitSound) => { if (this.hitEnabled) this.sfx.play(sound); },
         onConsume: (n, starHeadOnly) => {
           if (starHeadOnly) this.starGone.add(n.src);
           else this.consumed.add(n.src);
@@ -882,6 +934,7 @@ export class Game {
 
   /** Freeze mid-run: the clock stops where it is and nothing is judged until the count-in ends. */
   private pause() {
+    this.guide.stop();
     this.pausedAt = this.audio.pause();
     this.held.clear();
     this.state = 'paused';
@@ -905,10 +958,12 @@ export class Game {
     this.state = 'playing';
     this.showCard();
     this.hud.setCombo(this.judge?.currentCombo ?? 0);
+    this.guide.reset(this.pausedAt - this.offset - this.shiftA);
     this.audio.play(this.pausedAt);
   }
 
   private finish() {
+    this.guide.stop();
     this.audio.stop();
     this.renderer.setIsPlaying(false);
     this.hud.setCombo(0);
@@ -944,7 +999,7 @@ export class Game {
     if (this.state === 'ready' && serial.status === 'on') {
       /* the console readout is live; the rest of the card only redraws on changes */
       const now = performance.now();
-      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen) this.showCard(); }
+      if (now - this.panelTick > 500) { this.panelTick = now; if (!this.sceneOpen && !this.timingOpen) this.showCard(); }
       return;
     }
     if (this.state === 'countdown') {
@@ -962,7 +1017,9 @@ export class Game {
     const dt = Math.min(0.1, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
     const raw = this.audio.currentTime;
-    const t = raw - this.offset - this.shiftA;
+    const t = timingClocks(raw, this.offset, this.judgeA, this.judgeB).visual;
+    const ctx = this.audio.context;
+    if (this.guideEnabled && this.audio.playing && ctx) this.guide.update(t, this.audio.outputTime, ctx.currentTime);
 
     for (const p of this.input.flushButtons()) judge.pressButton(p.value, t - (now - p.at) / 1000);
     for (const p of this.input.flushAreas()) judge.pressArea(p.value, t - (now - p.at) / 1000);
@@ -971,7 +1028,7 @@ export class Game {
     this.renderField(raw);
 
     this.hud.setScore(`${judge.achievement().toFixed(2)}%`);
-    this.hud.setStatus(`SPEED ${this.speed.toFixed(1)}   OFFSET ${this.offsetText()}   JUDGE A${this.stepText(this.judgeA)} B${this.stepText(this.judgeB)}   ${this.panelNote}`);
+    this.hud.setStatus(`SPEED ${this.speed.toFixed(1)}   OFFSET ${this.offsetText()}   A音押${this.stepText(this.judgeA)} B目押${this.stepText(this.judgeB)}   ${this.panelNote}`);
 
     if (judge.settled) {
       this.endTimer += dt;
@@ -983,7 +1040,7 @@ export class Game {
   private renderField(raw: number) {
     if (!this.set) return;
     const { chart, timing, timeline } = this.diff;
-    const t = raw - this.offset - this.shiftA;
+    const t = timingClocks(raw, this.offset, this.judgeA, this.judgeB).visual;
     this.renderer.renderFrame(chart, timeline.beatFromMs(timing.toMs(t)), 4);
   }
 
@@ -1007,6 +1064,7 @@ export class Game {
 
   /** Metronome setup; reached through the route so the card and the URL agree. */
   private beginCalibration() {
+    this.guide.stop();
     const ctx = this.audio.context;
     if (!ctx) return;
     this.audio.stop();
@@ -1091,6 +1149,7 @@ export class Game {
     if (this.state === 'select') return this.showSelect();
     if (this.state === 'ready') {
       if (this.sceneOpen) { this.showSceneSettings(); return; }
+      if (this.timingOpen) { this.showTimingSettings(); return; }
       const d = this.diff;
       const best = this.scores.get(`${this.entryId}/${d.index}`);
       this.hud.showCard(`
@@ -1098,16 +1157,16 @@ export class Game {
         <div class="row">${d.label} <b>${d.level}</b>　<span class="key">↑↓</span> 换难度</div>
         <div class="row">谱师 ${escapeHtml(d.designer || '—')}　NOTES ${d.notes.length}${
           best ? `　最佳 <b>${best.ach.toFixed(2)}%</b> ${best.clear}` : ''}</div>
-        <div class="row">流速 <b>${this.speed.toFixed(1)}</b> <span class="key">←→</span>　偏移 <b>${this.offsetText()}</b> <span class="key">-/=</span>　<span class="key">K</span> 校准</div>
-        <div class="row">判定 A <b>${this.stepText(this.judgeA)}</b> <span class="key">[ ]</span>　B <b>${this.stepText(this.judgeB)}</b> <span class="key">, .</span>　合计 <b>${this.totalJudgeText()}</b></div>
+        <div class="row">流速 <b>${this.speed.toFixed(1)}</b> <span class="key">←→</span>　设备偏移 <b>${this.offsetText()}</b> <span class="key">-/=</span>　<span class="key">K</span> 校准</div>
+        <div class="row">A 音押 <b>${this.stepText(this.judgeA)}</b>　B 目押 <b>${this.stepText(this.judgeB)}</b>　<span class="key">音押 / 目押</span> 中调整</div>
+        ${this.timingNeedsCalibration ? '<div class="wmai-timing-warning">旧 A/B 单位有误，已重置，请重新校准；旧记录未删除。</div>' : ''}
         <div class="row">手台 <b>${escapeHtml(this.panelNote)}</b> <span class="key">P</span> ${serial.status === 'on' ? '断开' : '连接'}　<span class="key">B</span> A区${this.input.panelButtons ? '当按键' : '仅感应'}</div>
         <div class="hint"><span class="key">Space</span> 开始　·　<span class="key">Esc</span> 选歌　·　游玩中 <span class="key">Esc</span> 暂停</div>`);
       this.hud.setActions([
         { label: '开始', act: 'start', pri: true },
         { label: '难度 +', act: 'diffup' }, { label: '难度 −', act: 'diffdn' },
         { label: '流速 +', act: 'spup' }, { label: '流速 −', act: 'spdn' },
-        { label: '判A +', act: 'jaup' }, { label: '判A −', act: 'jadn' },
-        { label: '判B +', act: 'jbup' }, { label: '判B −', act: 'jbdn' },
+        { label: '音押 / 目押', act: 'timing' },
         { label: '画面设置', act: 'scene' },
         { label: '校准', act: 'calib' }, { label: '返回', act: 'back' },
       ]);
@@ -1149,6 +1208,44 @@ export class Game {
       return;
     }
     this.hud.showCard(null);
+  }
+
+  private showTimingSettings() {
+    const axis = (key: 'a' | 'b', title: string, steps: number, explanation: string) => `
+      <section class="wmai-tune-group">
+        <h3>${title}</h3><p>${explanation}</p>
+        <div class="wmai-tune-step">
+          <button type="button" class="wmai-btn" data-act="j${key}dn" aria-label="${title} 减少">−</button>
+          <output>${this.stepText(steps)} <small>帧 · ${this.msText(steps * JUDGE_UNIT)}</small></output>
+          <button type="button" class="wmai-btn" data-act="j${key}up" aria-label="${title} 增加">＋</button>
+        </div>
+      </section>`;
+    const card = this.hud.showCard(`<h1>音押 / 目押</h1><h2>两项可同时使用，不改变判定窗口宽度</h2>
+      <div class="wmai-timing">
+        ${axis('a', 'A 音押', this.judgeA, '跟音乐校准：谱面显示、正解音与判定一起移动。')}
+        ${axis('b', 'B 目押', this.judgeB, '跟音符到线的位置校准：画面和正解音不动，只移动判定。')}
+        <p class="wmai-tune-help">0.1 帧 ≈ 1.67ms；范围 ±2.0 帧。＋更晚，−更早。</p>
+        <div class="wmai-settings">
+          <label class="wmai-setting"><input type="checkbox" aria-label="正解音"${this.guideEnabled ? ' checked' : ''}> 正解音：按谱面自动提示</label>
+          <label class="wmai-setting"><input type="checkbox" aria-label="击打音"${this.hitEnabled ? ' checked' : ''}> 击打音：跟随实际操作</label>
+        </div>
+        <p class="wmai-tune-help">正解音为合成节拍提示，与击打音独立；只跟随 A，不跟随 B。<br>基础设备偏移 ${this.offsetText()}（另在准备页校准）。<br>快捷键：[ ] 调 A，, . 调 B。</p>
+        ${this.timingNeedsCalibration ? '<p class="wmai-timing-warning">旧 A/B 使用了错误单位，已重置，请重新校准。旧记录未删除，可供回退。</p>' : ''}
+      </div>`);
+    card?.querySelector<HTMLInputElement>('[aria-label="正解音"]')?.addEventListener('change', (e) => {
+      this.setTimingSounds((e.target as HTMLInputElement).checked, this.hitEnabled);
+    });
+    card?.querySelector<HTMLInputElement>('[aria-label="击打音"]')?.addEventListener('change', (e) => {
+      this.setTimingSounds(this.guideEnabled, (e.target as HTMLInputElement).checked);
+    });
+    card?.querySelectorAll('input').forEach(el => el.addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).code !== 'Escape') e.stopPropagation();
+    }));
+    this.hud.setActions([
+      { label: '完成', act: 'timingclose', pri: true },
+      { label: 'A/B 归零', act: 'timingreset' },
+      ...(this.timingNeedsCalibration ? [{ label: '已重新校准', act: 'timingack' }] : []),
+    ]);
   }
 
   private showSceneSettings() {
@@ -1214,9 +1311,8 @@ export class Game {
     return `${n >= 0 ? '+' : '−'}${(Math.abs(n) / 10).toFixed(1)}`;
   }
 
-  private totalJudgeText() {
-    const ms = (this.judgeA + this.judgeB) * JUDGE_UNIT * 1000;
-    return `${ms >= 0 ? '+' : '−'}${Math.abs(ms).toFixed(1)}ms`;
+  private msText(seconds: number) {
+    return `${seconds >= 0 ? '+' : '−'}${Math.abs(seconds * 1000).toFixed(2)}ms`;
   }
 
   private offsetText() {

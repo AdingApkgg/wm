@@ -40,7 +40,8 @@ const CSS = `
 @media (prefers-reduced-motion:reduce) {
   .wmai-hit.play, .wmai-judge.play { animation:wmai-fade .1s ease-out forwards; }
 }
-.wmai-panel { position:absolute; inset:0; display:grid; place-items:center; pointer-events:auto; }
+.wmai-panel { position:absolute; inset:0; display:grid; place-items:center; pointer-events:auto;
+  grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
 .wmai-card { background:#0d0d1acc; backdrop-filter:blur(14px); border:1px solid #ffffff1a;
   border-radius:18px; padding:clamp(14px,3cqw,30px) clamp(18px,4cqw,44px); text-align:center;
   box-shadow:0 24px 60px #000a; max-width:86%; user-select:none; }
@@ -63,6 +64,23 @@ const CSS = `
 .wmai-settings select { flex:1 1 120px; width:100%; padding:.4em .6em; border-radius:10px;
   border:1px solid #ffffff26; background:#0d0d1a; color:#eef; font:inherit; }
 .wmai-settings :focus-visible { outline:2px solid #ffe14d; outline-offset:2px; }
+/* Timing is two named reference axes, not one combined offset slider. */
+.wmai-timing { width:min(410px,65cqw); max-height:min(62dvh,570px); overflow-y:auto;
+  text-align:left; overscroll-behavior:contain; scrollbar-width:thin; }
+.wmai-tune-group { padding:.7em 0; border-bottom:1px solid #ffffff1a; }
+.wmai-tune-group h3 { font-size:clamp(14px,2.3cqw,18px); margin-bottom:.25em; }
+.wmai-tune-group p, .wmai-tune-help { font-size:clamp(11px,1.8cqw,14px); color:#9ab; line-height:1.6; }
+.wmai-tune-step { display:grid; grid-template-columns:44px minmax(0,1fr) 44px;
+  align-items:center; gap:.5em; margin-top:.6em; }
+.wmai-tune-step .wmai-btn { min-width:44px; padding:.4em; }
+.wmai-tune-step output { text-align:center; font-size:clamp(20px,3cqw,28px);
+  font-weight:800; font-variant-numeric:tabular-nums; color:#eef; }
+.wmai-tune-step output small { display:block; font-size:11px; font-weight:500; color:#9ab; }
+.wmai-tune-help { margin:.7em 0; }
+.wmai-timing .wmai-setting { font-size:clamp(11px,1.8cqw,14px); }
+.wmai-timing-warning { color:#ffd76a; background:#ffd76a0a; border-left:2px solid #ffd76a;
+  padding:.5em .7em; margin-top:.7em; font-size:clamp(11px,1.8cqw,14px); line-height:1.5;
+  text-align:left; overflow-wrap:anywhere; }
 .wmai-pause { position:absolute; right:max(2%,env(safe-area-inset-right)); bottom:max(5%,env(safe-area-inset-bottom));
   display:none; place-items:center; width:46px; height:46px; border-radius:50%; pointer-events:auto;
   border:1px solid #ffffff2a; background:#0d0d1abb; backdrop-filter:blur(8px); color:#eef;
