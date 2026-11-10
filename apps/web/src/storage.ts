@@ -45,14 +45,40 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+/** Read the operation's result only after commit, and release every opened connection. */
+function withStore<T>(
+  store: string, mode: IDBTransactionMode,
+  work: (s: IDBObjectStore, abort: (reason: unknown) => void) => () => T,
+): Promise<T> {
   return open().then((db) => new Promise<T>((resolve, reject) => {
-    const tx = db.transaction(store, mode);
-    const req = fn(tx.objectStore(store));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => db.close();
+    let tx: IDBTransaction;
+    try { tx = db.transaction(store, mode); }
+    catch (error) { db.close(); reject(error); return; }
+    let failure: unknown;
+    let result: () => T;
+    const abort = (reason: unknown) => {
+      failure = reason;
+      try { tx.abort(); }
+      catch { db.close(); reject(reason); }
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(failure ?? tx.error ?? new DOMException('Transaction aborted', 'AbortError'));
+    };
+    tx.oncomplete = () => {
+      db.close();
+      try { resolve(result()); } catch (error) { reject(error); }
+    };
+    try { result = work(tx.objectStore(store), abort); }
+    catch (error) { abort(error); }
   }));
+}
+
+function run<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return withStore(store, mode, s => {
+    const request = fn(s);
+    return () => request.result;
+  });
 }
 
 export const library = {
@@ -75,11 +101,17 @@ export const library = {
 
   /** Keeps whichever attempt scored higher. */
   async submit(score: ScoreRecord): Promise<boolean> {
-    const prev = await run<ScoreRecord | undefined>('scores', 'readonly', (s) =>
-      s.get([score.songId, score.diff]) as IDBRequest<ScoreRecord | undefined>);
-    if (prev && prev.ach >= score.ach) return false;
-    await run('scores', 'readwrite', (s) => s.put(score));
-    return true;
+    // One readwrite transaction serializes competing attempts before reading the best.
+    return withStore('scores', 'readwrite', (s, abort) => {
+      let saved = false;
+      const request = s.get([score.songId, score.diff]) as IDBRequest<ScoreRecord | undefined>;
+      request.onsuccess = () => {
+        if (request.result && request.result.ach >= score.ach) return;
+        try { s.put(score); saved = true; }
+        catch (error) { abort(error); }
+      };
+      return () => saved;
+    });
   },
 };
 

@@ -29,13 +29,14 @@ export default defineConfig({
   },
   server: { host: '127.0.0.1' },
   test: {
+    attachmentsDir: 'test-results/attachments',
     projects: [
       {
         extends: true,
         test: {
           name: 'unit', environment: 'node',
-          include: ['packages/*/test/**/*.test.ts', 'apps/web/test/**/*.test.ts'],
-          exclude: ['apps/web/test/calibration-guide.test.ts'],
+          include: ['packages/*/test/**/*.test.ts', 'apps/web/test/**/*.test.ts', 'test/**/*.test.ts'],
+          exclude: ['apps/web/test/calibration-guide.test.ts', '**/*.browser.test.ts'],
           testTimeout: 20_000,
         },
       },
@@ -43,6 +44,13 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'views', include: ['apps/web/test/calibration-guide.test.ts'],
+          browser: browser(),
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'storage-browser', include: ['apps/web/test/storage.browser.test.ts'],
           browser: browser(),
         },
       },

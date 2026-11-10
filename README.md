@@ -115,10 +115,12 @@ use Playwright 1.65 with real headless Chromium. No runtime or production applic
 changed by this test-runner setup.
 
 - `bun run test`: all projects, one exit status; a failed browser assertion fails the command.
-- `bun run test:unit`: pure Node tests plus native-DOM view parsing in Browser Mode.
+- `bun run test:unit`: pure Node tests, generated views and native IndexedDB checks in Browser Mode.
+- `bun run test:storage`: storage integration/model tests plus their native Chromium counterparts.
+- `bun run test:property`: bounded fast-check properties for storage, serial packets, timing and scores.
 - `bun run test:hud`: HUD behavior at 320px in normal/reduced-motion Browser Mode projects.
 - `bun run test:e2e`: full app workflows with a managed Vite server and fresh context per case.
-- `bun run test:browser`: all view/HUD/E2E browser checks.
+- `bun run test:browser`: all view/native-storage/HUD/E2E browser checks.
 - `bun run test:watch` / `bun run test:ui`: interactive logic/view testing and Vitest UI.
 - `bun run test:coverage`: V8 coverage with HTML and LCOV output under `coverage/`.
 - `bun run test:ci`: non-watch full suite with focused tests forbidden and JUnit at
@@ -141,6 +143,40 @@ screenshot or production directories. The UI stays on loopback: open the token-b
 by Vitest (use SSH port forwarding from another host). Vitest 5 bootstraps an HTTP-only cookie and
 removes the token from the visible URL; a bare unauthenticated UI request correctly returns 403.
 Do not disable UI/API authentication or expose that service publicly.
+
+### Storage and property-based regression checks
+
+`fake-indexeddb` is a dev-only IndexedDB implementation, not a replacement for browser storage.
+Each simulated case and generated sample owns a fresh factory, real requests/transactions, and
+connection cleanup. Tests execute the unchanged public `library`/`meta` API rather than mocking
+its results. Native Chromium additionally checks concurrent best-score submissions, rollback after
+request success, and committed Blob bytes. Simulated tests do not prove disk durability, real browser
+quota behavior or power-loss recovery.
+
+Writes now resolve only when the transaction commits, reject on abort, and close connections on
+both asynchronous and synchronous failures. Comparing and replacing a best score uses one readwrite
+transaction, so concurrent lower scores cannot overwrite a higher one. Database version 2, store
+names, public APIs and the existing schema remain unchanged.
+
+Fast-check properties use independent flag/data models or batch math to check packet fragmentation,
+reset/noise handling, statistical merging/conservation, grade monotonicity, and duplicate settlement.
+Inputs and sequence lengths are bounded; these checks neither change gameplay rules nor validate the
+deferred physical controller sensor mapping. The two libraries are test dependencies only.
+
+Properties normally use 200 generated samples each. `FC_RUNS` accepts 1–10000 and `FC_SEED` accepts a
+signed 32-bit seed; failures print the seed, shrink path and minimal counterexample. For example:
+
+```sh
+FC_RUNS=1000 FC_SEED=20261112 bun run test:property
+```
+
+To replay a reported shrink path, use its actual seed/path and select one file and property (not the
+whole suite). `FC_PATH` requires `FC_SEED`; normal runs keep shrinking enabled. The following command
+shape uses placeholders that must be replaced with the failure report:
+
+```sh
+FC_SEED=<seed> FC_PATH='<path>' bun run vitest run --project unit <file.property.test.ts> -t '<property name>'
+```
 
 ## Result timing diagnostics
 
