@@ -292,6 +292,45 @@ serial timestamps begin at JavaScript receipt. Automated/synthetic fixtures prov
 regressions, not hardware feel. Judgment windows, grading clocks, input geometry, the audio backend and
 vendored engine are unchanged; this phase does not optimize or replace the input/audio pipeline.
 
+### Independent immediate button feedback (opt-in prototype)
+
+**即时按键音** in the timing panel is a separate, default-off, session-only input click. A fresh mapped
+keyboard down, outer-ring pointer down or enabled serial A-as-button press requests one original soft
+12 ms cue immediately after the existing input state/queues have been updated. Empty presses also
+click: this is **not a hit prediction or judgment**. Inner Touch, slide movement, releases and held-key
+repeats do not request this cue. Derived A/B area entries do not duplicate it; independent sources may
+overlap, with no time-threshold suppression or guessed cross-device physical-gesture merging.
+
+The original button/area queues, RAF dispatch, judgment timestamp fallback, scoring, hold integration
+and slide rules remain unchanged. The new callback never flushes a queue or calls `JudgeSession`.
+Its failures are isolated from input. The click borrows the same AudioContext/master output, reuses a
+precomputed original PCM buffer and creates a new native one-shot node per press. It never resumes a
+suspended context or queues feedback for later. Pause/count-in, hidden pages, route/import/chart
+transitions, context suspension and end-of-run cancel only this bank's active nodes; samples already
+handed to the output device cannot be guaranteed retractable.
+
+Guide, original hit SFX and A/B/device offsets are not changed automatically. With both cue and hit
+SFX enabled a short double sound is possible; explicitly switch off hit SFX when auditioning only the
+new feedback. Master mute still applies. Cue timings and failures have a separate bounded report;
+`inputLatency` continues to describe the original judgment SFX. Empty/invalid event timings are not
+shown as zero latency. The opening settings snapshot includes cue state, and changing it cannot reuse
+a stale calibration baseline. Additional audio work has overhead: matching recorded input/frame
+replays does not promise zero runtime perturbation or physical ear latency.
+
+Behavior reference: fixed MajdataPlay commit
+[`33250cf7`, `AudioManager.cs:270–275,368–382](https://github.com/TeamMajdata/MajdataPlay/blob/33250cf75ba2d3256d48583797b31b45fcf9e987/Assets/Scripts/IO/AudioManager.cs#L368-L382).
+Its `PlayDebug`-conditioned independent input chain plays Answer for buttons and Touch for sensors,
+separate from note-judgment audio. We did not verify release scene/prefab defaults, so do not present
+this debug path as a confirmed default feature. Wmai intentionally limits the first version to eight
+logical buttons, keeps its existing per-source edge semantics, and adds explicit lifecycle guards.
+No GPL Unity implementation, audio assets or sound samples were copied; the short click is newly
+synthesized, not MajdataPlay's `answer.wav`.
+
+Focused checks are `input-button-feedback.test.ts`, `button-feedback.test.ts`,
+`button-cue-audio.browser.js` and `button-feedback.browser.js`. The last two use native Chromium audio,
+including start-before-keydown-return, later independent hit SFX, failure/lifecycle cleanup, preserved
+hold/slide replays and narrow/landscape UI. They do not prove real-controller or acoustic latency.
+
 ### Immediate-dispatch admission experiment
 
 `packages/gameplay/test/immediate-equivalence.test.ts` replays the same input/held and frame timeline

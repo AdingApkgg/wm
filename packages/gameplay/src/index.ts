@@ -8,4 +8,4 @@ export * from './areas';
 export * from './slide';
 export * from './panel';
 export * from './session';
-export { InputManager, type Press, type InputSource, type PressTiming } from './input';
+export { InputManager, type Press, type InputSource, type PressTiming, type ButtonPress } from './input';

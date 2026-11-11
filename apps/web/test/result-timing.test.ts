@@ -209,6 +209,33 @@ describe('run snapshot and validity', () => {
     expect(second).toContain('击打音 开');
   });
 
+  test.each([true, false])('details display buttonCue=%s from a readonly start snapshot', (buttonCue) => {
+    const r = report();
+    r.settings.buttonCue = buttonCue;
+    Object.freeze(r.settings);
+    Object.freeze(r);
+    const before = JSON.stringify(r);
+    const html = timingDetailsHtml(r);
+    expect(text(html)).toContain(`即时按键音 ${buttonCue ? '开' : '关'}`);
+    expect(text(html)).not.toContain('旧报告');
+    expect(html).not.toMatch(/<(?:button|input|select|textarea|form|a)\b|\bonclick\s*=|\bdata-act\s*=/);
+    expect(JSON.stringify(r)).toBe(before);
+  });
+
+  test('legacy details disclose the missing cue field without inventing a recorded choice', () => {
+    const r = report();
+    Object.freeze(r.settings);
+    Object.freeze(r);
+    const before = JSON.stringify(r);
+    const output = text(timingDetailsHtml(r));
+    expect(output).toContain('即时按键音 未记录');
+    expect(output).toContain('旧报告无此字段');
+    expect(output).toContain('仅比较时按关兼容');
+    expect(output).not.toMatch(/即时按键音 [开关]/);
+    expect(r.settings).not.toHaveProperty('buttonCue');
+    expect(JSON.stringify(r)).toBe(before);
+  });
+
   test.each([timingSummaryHtml, timingDetailsHtml])('%p warns on changed settings and incomplete play independently', (render) => {
     const r = report();
     expect(text(render(r))).not.toContain('不宜据此校准');

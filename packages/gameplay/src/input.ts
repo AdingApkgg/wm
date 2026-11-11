@@ -14,6 +14,11 @@ function spokeAreas(button: number): Area[] {
 
 export type InputSource = 'keyboard' | 'pointer' | 'serial';
 
+/** Immediate button feedback, independent of charts and the judging queues.
+ * at keeps grading's timestamp fallback; eventAt is diagnostic only: positive finite DOM time
+ * (otherwise NaN), or the caller's serial receipt timestamp unchanged, including zero. */
+export interface ButtonPress { button: number; at: number; eventAt: number; source: InputSource }
+
 /** Observational metadata only: receivedAt is local handler entry time, not a hardware scan time.
  * queuedAt is sampled after input processing, immediately before queuing the derived presses.
  * eventAt is the raw positive finite DOM timestamp (otherwise NaN), or the caller's serial receipt
@@ -30,6 +35,8 @@ export interface Press<T> { value: T; at: number; timing?: PressTiming }
 
 export class InputManager {
   public captureLatency = false;
+  /** Runs synchronously after queue/hold updates; feedback failures never interrupt input. */
+  public onButtonPress: ((press: ButtonPress) => void) | null = null;
   private keys = new Set<string>();
   /** live pointers → the sensor they are currently over */
   private pointers = new Map<number, Area | null>();
@@ -64,6 +71,7 @@ export class InputManager {
         ? { timing: { source: 'keyboard' as const, eventAt: domEventAt(e.timeStamp), receivedAt, queuedAt: performance.now() } } : {};
       this.buttonQueue.push({ value: btn, at, ...timing });
       for (const a of spokeAreas(btn)) this.areaQueue.push({ value: a, at, ...timing });
+      this.notifyButtonPress(btn, at, 'keyboard', e.timeStamp);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
 
@@ -89,7 +97,10 @@ export class InputManager {
       const timing = receivedAt !== undefined && (area || button !== null)
         ? { timing: { source: 'pointer' as const, eventAt: domEventAt(e.timeStamp), receivedAt, queuedAt: performance.now() } } : {};
       if (area) this.areaQueue.push({ value: area, at: when, ...timing });
-      if (button !== null) this.buttonQueue.push({ value: button, at: when, ...timing });
+      if (button !== null) {
+        this.buttonQueue.push({ value: button, at: when, ...timing });
+        this.notifyButtonPress(button, when, 'pointer', e.timeStamp);
+      }
     });
 
     /* dragging across sensors is how slides get traced — no button presses here */
@@ -156,7 +167,17 @@ export class InputManager {
     const timing = receivedAt !== undefined
       ? { timing: { source: 'serial' as const, eventAt: at, receivedAt, queuedAt: performance.now() } } : {};
     this.areaQueue.push({ value: pad, at, ...timing });
-    if (this.panelButtons && pad[0] === 'A') this.buttonQueue.push({ value: parseInt(pad.slice(1), 10), at, ...timing });
+    if (this.panelButtons && pad[0] === 'A') {
+      const button = parseInt(pad.slice(1), 10);
+      this.buttonQueue.push({ value: button, at, ...timing });
+      this.notifyButtonPress(button, at, 'serial', at);
+    }
+  }
+
+  private notifyButtonPress(button: number, at: number, source: InputSource, rawEventAt: number) {
+    if (!this.onButtonPress) return;
+    const eventAt = source === 'serial' ? rawEventAt : domEventAt(rawEventAt);
+    try { this.onButtonPress({ button, at, eventAt, source }); } catch { /* feedback is best-effort */ }
   }
 
   panelUp(area: Area) {

@@ -65,7 +65,7 @@ const CSS = `
   border:1px solid #ffffff26; background:#0d0d1a; color:#eef; font:inherit; }
 .wmai-settings :focus-visible { outline:2px solid #ffe14d; outline-offset:2px; }
 /* Timing is two named reference axes, not one combined offset slider. */
-.wmai-timing { width:min(410px,65cqw); max-height:min(62dvh,570px); overflow-y:auto;
+.wmai-timing { width:min(410px,65cqw); max-height:min(62dvh,calc(100dvh - 190px),570px); overflow-y:auto;
   text-align:left; overscroll-behavior:contain; scrollbar-width:thin; }
 .wmai-tune-group { padding:.7em 0; border-bottom:1px solid #ffffff1a; }
 .wmai-tune-group h3 { font-size:clamp(14px,2.3cqw,18px); margin-bottom:.25em; }

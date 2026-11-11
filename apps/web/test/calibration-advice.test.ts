@@ -186,6 +186,8 @@ describe('malformed metadata never becomes actionable', () => {
     ['b', NaN], ['b', Infinity], ['b', -2.1], ['b', 2.1], ['b', -0.45],
     ['offsetMs', NaN], ['offsetMs', Infinity], ['speed', NaN], ['speed', Infinity],
     ['guide', 0], ['hit', 1], ['calibrationGoal', 'other'],
+    ['buttonCue', 0], ['buttonCue', 1], ['buttonCue', 'false'], ['buttonCue', 'true'],
+    ['buttonCue', null], ['buttonCue', {}], ['buttonCue', []],
   ] as const)('invalid start setting %s=%s', (field, value) => {
     const r = report();
     Object.assign(r.settings, { [field]: value });
@@ -202,13 +204,45 @@ describe('malformed metadata never becomes actionable', () => {
 describe('current snapshot and readonly contract', () => {
   test.each([
     ['a', 0.4], ['b', -0.3], ['offsetMs', 13], ['speed', 8], ['guide', true], ['hit', false],
+    ['buttonCue', true],
   ] as const)('current %s mismatch blocks rather than re-basing the result', (field, value) => {
     const r = report();
     const current = { ...r.settings, [field]: value };
     blocked(r, 'current-settings-changed', current);
   });
 
-  test('only reads the six settings, ignores a changed current goal and freezes every path', () => {
+  test.each([
+    [undefined, undefined], [undefined, false], [false, undefined], [false, false], [true, true],
+  ] as const)('start cue=%s and current cue=%s preserve the same readonly advice', (startCue, currentCue) => {
+    const r = report();
+    const expected = calibrationAdvice(r);
+    if (startCue !== undefined) r.settings.buttonCue = startCue;
+    const current = { ...r.settings, calibrationGoal: 'visual' as const };
+    if (currentCue === undefined) delete current.buttonCue;
+    else current.buttonCue = currentCue;
+    freezeDeep(r);
+    freezeDeep(current);
+    const before = JSON.stringify({ r, current });
+    expect(calibrationAdvice(r, current)).toEqual(expected);
+    expect(JSON.stringify({ r, current })).toBe(before);
+  });
+
+  test.each([
+    [undefined, true], [false, true], [true, false], [true, undefined],
+  ] as const)('start cue=%s to current cue=%s blocks reuse of the old baseline', (startCue, currentCue) => {
+    const r = report();
+    if (startCue !== undefined) r.settings.buttonCue = startCue;
+    const current = { ...r.settings };
+    if (currentCue === undefined) delete current.buttonCue;
+    else current.buttonCue = currentCue;
+    freezeDeep(r);
+    freezeDeep(current);
+    const before = JSON.stringify({ r, current });
+    expect(blocked(r, 'current-settings-changed', current).reasons).toEqual(['current-settings-changed']);
+    expect(JSON.stringify({ r, current })).toBe(before);
+  });
+
+  test('only reads the existing settings plus button cue, ignores a changed current goal and freezes every path', () => {
     const r = freezeDeep(report('rhythm'));
     const current = freezeDeep({ ...r.settings, calibrationGoal: 'visual' as const });
     const before = JSON.stringify({ r, current });

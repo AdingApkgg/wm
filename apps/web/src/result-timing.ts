@@ -9,6 +9,8 @@ export type RunSettings = {
   speed: number;
   guide: boolean;
   hit: boolean;
+  /** Absent only for legacy runs before the independent button cue existed. */
+  buttonCue?: boolean;
   /** Chosen before a new trial starts; absent for ordinary gameplay. */
   calibrationGoal?: 'rhythm' | 'visual';
 };
@@ -107,6 +109,7 @@ export function timingDetailsHtml(report: ResultTimingReport): string {
         <p>A ${decimal(s.a, true)} 帧 · B ${decimal(s.b, true)} 帧</p>
         <p>设备偏移 ${decimal(s.offsetMs, true)} ms · 流速 ${s.speed}</p>
         <p>正解音 ${s.guide ? '开' : '关'} · 击打音 ${s.hit ? '开' : '关'}</p>
+        <p>即时按键音 ${s.buttonCue === undefined ? '未记录（旧报告无此字段；仅比较时按关兼容）' : s.buttonCue ? '开' : '关'}</p>
       </section>
     </div>`;
 }

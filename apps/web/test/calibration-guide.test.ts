@@ -108,6 +108,48 @@ describe('setup: separate the two references before play', () => {
   });
 });
 
+describe('button cue snapshot evidence is readonly', () => {
+  test.each([true, false])('both views display buttonCue=%s without adding a startup gate', async (buttonCue) => {
+    const r = report();
+    r.settings.buttonCue = buttonCue;
+    Object.freeze(r.settings);
+    Object.freeze(r.keys);
+    Object.freeze(r);
+    const a = Object.freeze(advice());
+    const before = JSON.stringify({ r, a });
+    const setup = await expectCard(calibrationSetupHtml(r.settings, 40));
+    const result = await expectCard(calibrationResultHtml(r, a));
+    for (const out of [setup, result]) {
+      expect(out.text).toContain(`即时按键音 ${buttonCue ? '开' : '关'}`);
+      expect(out.text).not.toContain('旧报告');
+      expect(out.text).toContain('正解音 关');
+      expect(out.text).toContain('击打音 开');
+    }
+    expect(setup.outcome).toContain('可以选择音押试跑或目押试跑');
+    expect(setup.outcome).not.toContain('暂不能');
+    expect(result.outcome).toContain('A从+0.3帧改到+0.4帧');
+    expect(result.text).toContain('AVG +3.3 ms');
+    expect(result.text).toContain('σ 8.3 ms');
+    expect(JSON.stringify({ r, a })).toBe(before);
+  });
+
+  test('missing cue metadata is disclosed, never fabricated or backfilled', async () => {
+    const r = report();
+    Object.freeze(r.settings);
+    Object.freeze(r);
+    const before = JSON.stringify(r);
+    for (const html of [calibrationSetupHtml(r.settings, 40), calibrationResultHtml(r, advice())]) {
+      const out = await expectCard(html);
+      expect(out.text).toContain('即时按键音 未记录');
+      expect(out.text).toContain('旧报告无此字段');
+      expect(out.text).toContain('仅比较时按关兼容');
+      expect(out.text).not.toMatch(/即时按键音 [开关]/);
+    }
+    expect(r.settings).not.toHaveProperty('buttonCue');
+    expect(JSON.stringify(r)).toBe(before);
+  });
+});
+
 // Catches presenting screening as an official standard, or omitting the MISS safeguard.
 test('both views disclose the conservative screening limits and the sampled population', async () => {
   for (const html of [calibrationSetupHtml(settings(), 40), calibrationResultHtml(report(), advice())]) {

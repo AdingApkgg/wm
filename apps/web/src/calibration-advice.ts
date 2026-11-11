@@ -72,6 +72,7 @@ export function calibrationAdvice(report: ResultTimingReport, current?: RunSetti
   const validSettings = validAxis(s.a) && validAxis(s.b)
     && Number.isFinite(s.offsetMs) && Number.isFinite(s.speed)
     && typeof s.guide === 'boolean' && typeof s.hit === 'boolean'
+    && (s.buttonCue === undefined || typeof s.buttonCue === 'boolean')
     && (s.calibrationGoal === undefined || goal !== null);
   const validFlags = typeof report.complete === 'boolean' && typeof report.settingsChanged === 'boolean'
     && typeof report.interrupted === 'boolean';
@@ -84,8 +85,9 @@ export function calibrationAdvice(report: ResultTimingReport, current?: RunSetti
   if (result.stdDevMs !== null && result.stdDevMs > 30 + EPSILON) reasons.push('unstable');
   if (result.avgMs !== null && Math.abs(result.avgMs) > 30 + EPSILON) reasons.push('large-bias');
 
-  // Compare read values exactly, not tolerantly or via serialization, and never goal.
-  if (current !== undefined && CURRENT_FIELDS.some((field) => current[field] !== s[field])) {
+  // Compare exactly and never goal; only legacy missing button cue is equivalent to off.
+  if (current !== undefined && (CURRENT_FIELDS.some((field) => current[field] !== s[field])
+    || (current.buttonCue ?? false) !== (s.buttonCue ?? false))) {
     reasons.push('current-settings-changed');
   }
   if (reasons.length > 0) return result;

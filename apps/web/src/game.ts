@@ -8,7 +8,7 @@
  */
 import { MainRenderer } from '@wmai/chart-engine/renderers/MainRenderer';
 import type { Note as MceNote } from '@wmai/chart-engine/types';
-import { AudioEngine, GuideTrack, SoundBank } from '@wmai/audio';
+import { AudioEngine, GuideTrack, SoundBank, ButtonCueBank } from '@wmai/audio';
 import {
   type Area,
   type ChartSet,
@@ -18,6 +18,7 @@ import {
   type Judgment,
   type Layout,
   type InputSource,
+  type ButtonPress,
   type Press,
   type Playable,
   JudgeSession as Session,
@@ -40,6 +41,7 @@ import { calibrationAdvice, type CalibrationGoal } from './calibration-advice';
 import { calibrationResultHtml, calibrationSetupHtml } from './calibration-guide';
 import { LatencyRecorder, type LatencySample } from './input-latency';
 import { latencyHtml } from './latency-view';
+import { ButtonCueStatistics } from './button-feedback';
 import { InputManager } from '@wmai/gameplay';
 import { type AdxSong, readAdx, readAdxFile, readAdxUrl } from './sources/adx';
 import {
@@ -111,6 +113,9 @@ export class Game {
   private sfx = new SoundBank();
   private guide = new GuideTrack((when) => this.sfx.play('tick', when, 0.22));
   private input = new InputManager();
+  private buttonCue = new ButtonCueBank();
+  private buttonCueEnabled = false;
+  private cueStats = new ButtonCueStatistics();
 
   private set!: ChartSet;
   private diffIdx = 0;
@@ -198,7 +203,13 @@ export class Game {
     this.initSerial();
     await this.audio.init();
     const ctx = this.audio.context;
-    if (ctx && this.audio.output) await this.sfx.init(ctx, this.audio.output);
+    if (ctx && this.audio.output) {
+      await this.sfx.init(ctx, this.audio.output);
+      try { this.buttonCue.init(ctx, this.audio.output); } catch { /* Optional feedback must not block play. */ }
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') this.stopButtonCue();
+    });
 
     this.initFileInput();
     const q = new URLSearchParams(location.search);
@@ -275,6 +286,7 @@ export class Game {
   }
 
   private async enter(s: Screen) {
+    this.stopButtonCue();
     this.loadController?.abort();
     this.loadController = null;
     this.sceneOpen = false;
@@ -545,6 +557,7 @@ export class Game {
   }
 
   private quit() {
+    this.stopButtonCue();
     this.guide.stop();
     this.audio.stop();
     this.go({ name: 'select' });
@@ -615,6 +628,28 @@ export class Game {
     if (!guide) this.guide.stop();
     else if (changed && this.state === 'playing') this.guide.reset(this.audio.currentTime - this.offset - this.shiftA);
     this.saveJudgePreferences();
+    this.syncButtonCueControls();
+  }
+
+  get buttonCueReport() { return this.cueStats.snapshot(); }
+
+  /** Session-only opt-in, independent of guide/hit and never a judgment-input shortcut. */
+  setButtonCue(enabled: boolean): boolean {
+    if (this.state !== 'ready' && this.state !== 'result') return false;
+    this.buttonCueEnabled = enabled;
+    this.input.onButtonPress = enabled ? press => this.playButtonCue(press) : null;
+    if (!enabled) this.stopButtonCue();
+    this.syncButtonCueControls();
+    if (this.state === 'result' && this.resultPanel === 'calibration' && !this.latencyOpen) this.showCard();
+    return true;
+  }
+
+  private syncButtonCueControls() {
+    if (!this.timingOpen) return;
+    const control = document.querySelector<HTMLInputElement>('.wmai-timing [aria-label="即时按键音"]');
+    if (control) control.checked = this.buttonCueEnabled;
+    const warning = document.querySelector<HTMLElement>('.wmai-timing [data-button-cue-warning]');
+    if (warning) warning.hidden = !(this.buttonCueEnabled && this.hitEnabled);
   }
 
   get sceneSettings(): SceneSettings { return { ...this.scene }; }
@@ -697,6 +732,7 @@ export class Game {
     this.calibrationGuideOpen = false;
     this.latencyOpen = false;
     this.latency.reset();
+    this.cueStats.reset();
     this.activeLatency = null;
     this.hud.setBackground(song.bgUrl ?? null);
     this.hud.setCombo(0);
@@ -762,6 +798,7 @@ export class Game {
   async openFiles(files: File[]) {
     const packages = files.filter((f) => /\.(adx|zip)$/i.test(f.name));
     if (!packages.length) return;
+    this.stopButtonCue();
     this.loadController?.abort();
     this.loadController = null;
     this.catalogVersion++;
@@ -974,7 +1011,7 @@ export class Game {
   private currentRunSettings(): RunSettings {
     return {
       a: this.judgeA / 10, b: this.judgeB / 10, offsetMs: this.offset * 1000,
-      speed: this.speed, guide: this.guideEnabled, hit: this.hitEnabled,
+      speed: this.speed, guide: this.guideEnabled, hit: this.hitEnabled, buttonCue: this.buttonCueEnabled,
     };
   }
 
@@ -997,6 +1034,8 @@ export class Game {
   }
 
   private start(goal?: CalibrationGoal) {
+    this.stopButtonCue();
+    this.cueStats.reset();
     this.runSettings = Object.freeze({ ...this.currentRunSettings(), ...(goal ? { calibrationGoal: goal } : {}) });
     this.runNoteCounts = Object.freeze({ total: this.notes.length, keys: this.keyHeadCount() });
     this.runSettingsChanged = false;
@@ -1063,6 +1102,7 @@ export class Game {
 
   /** Freeze mid-run: the clock stops where it is and nothing is judged until the count-in ends. */
   private pause() {
+    this.stopButtonCue();
     this.runPaused = true;
     this.guide.stop();
     this.pausedAt = this.audio.pause();
@@ -1074,6 +1114,7 @@ export class Game {
   }
 
   private resume() {
+    this.stopButtonCue();
     /* rewind a beat's worth of music so the player can catch the flow again */
     this.pausedAt = Math.max(0, this.pausedAt - REWIND);
     this.state = 'countdown';
@@ -1110,6 +1151,7 @@ export class Game {
       total: Object.freeze(judge.timing.summary()), settings: this.runSettings,
       settingsChanged: this.runSettingsChanged, interrupted: this.runPaused, complete,
     });
+    this.stopButtonCue();
     this.guide.stop();
     this.audio.stop();
     this.renderer.setIsPlaying(false);
@@ -1225,6 +1267,37 @@ export class Game {
     };
   }
 
+  /** Immediate input feedback only: no chart lookup, queue flush or JudgeSession call. */
+  private playButtonCue(press: ButtonPress) {
+    if (!this.buttonCueEnabled || this.state !== 'playing') return;
+    const calledAt = performance.now();
+    if (document.visibilityState !== 'visible' || this.audio.context?.state !== 'running') {
+      this.cueStats.record(press.eventAt, calledAt, calledAt, 'not-running');
+      return;
+    }
+    let node: AudioBufferSourceNode | undefined;
+    try { node = this.buttonCue.play(); } catch { /* Never skip the original queued press. */ }
+    const returnedAt = performance.now();
+    this.cueStats.record(press.eventAt, calledAt, returnedAt,
+      node ? 'scheduled' : this.audio.context?.state === 'running' ? 'unavailable' : 'not-running');
+  }
+
+  private stopButtonCue() {
+    try { this.buttonCue.stop(); } catch { /* Feedback cleanup must not interrupt game state changes. */ }
+  }
+
+  private buttonCueSummaryHtml(): string {
+    const s = this.buttonCueReport;
+    const ms = (n: number | null) => n === null ? '—' : n.toFixed(1);
+    return `<section class="wmai-result-settings" aria-label="即时按键音独立统计">
+      <h3>即时按键音 · 独立统计</h3>
+      <p>本局调度 ${s.scheduled} · 丢弃 ${s.dropped} · 失败 ${s.failed}</p>
+      <p>事件→按键音调用返回 N=${s.eventToReturn.count} · P50 ${ms(s.eventToReturn.p50Ms)} / P95 ${ms(s.eventToReturn.p95Ms)} ms</p>
+      <p>原始事件时间戳无效 ${s.invalidEventTimestamps} · 最近 ${s.retained}/512 次成功调用</p>
+      <p>这是输入反馈，不表示命中；与判定音统计分开，也不是实际出声延迟。</p>
+    </section>`;
+  }
+
   /** Draw the field at a raw audio time, judging nothing — used while paused and counting in. */
   private renderField(raw: number) {
     if (!this.set) return;
@@ -1253,6 +1326,7 @@ export class Game {
 
   /** Metronome setup; reached through the route so the card and the URL agree. */
   private beginCalibration() {
+    this.stopButtonCue();
     this.guide.stop();
     const ctx = this.audio.context;
     if (!ctx) return;
@@ -1446,9 +1520,11 @@ export class Game {
     const ctx = this.audio.context;
     const ms = (value: number | undefined) => typeof value === 'number' && value >= 0
       && Number.isFinite(value * 1000) ? value * 1000 : null;
-    this.hud.showCard(latencyHtml(this.inputLatency, this.latencyEnabled, {
+    const card = this.hud.showCard(latencyHtml(this.inputLatency, this.latencyEnabled, {
       state: ctx?.state ?? 'unavailable', baseMs: ms(ctx?.baseLatency), outputMs: ms(ctx?.outputLatency),
-    }))?.classList.add('wmai-result-main-card');
+    }));
+    card?.classList.add('wmai-result-main-card');
+    card?.querySelector('.wmai-result-details')?.insertAdjacentHTML('beforeend', this.buttonCueSummaryHtml());
     this.hud.setActions([
       { label: this.latencyEnabled ? '下局关闭采集' : '下局开启采集', act: 'latencytoggle', pri: !this.latencyEnabled },
       { label: '返回', act: 'latencyclose' },
@@ -1473,10 +1549,17 @@ export class Game {
         <div class="wmai-settings">
           <label class="wmai-setting"><input type="checkbox" aria-label="正解音"${this.guideEnabled ? ' checked' : ''}> 正解音：按谱面自动提示</label>
           <label class="wmai-setting"><input type="checkbox" aria-label="击打音"${this.hitEnabled ? ' checked' : ''}> 击打音：跟随实际操作</label>
+          <label class="wmai-setting"><input type="checkbox" aria-label="即时按键音"${this.buttonCueEnabled ? ' checked' : ''}> 即时按键音：空按也响</label>
         </div>
+        <p class="wmai-tune-help">即时按键音只跟随八个逻辑按键，不表示命中；内区 Touch、滑条移动不响。默认关闭，仅本次会话保留。</p>
+        <p class="wmai-timing-warning" data-button-cue-warning${this.buttonCueEnabled && this.hitEnabled ? '' : ' hidden'}>与击打音同时开启可能双响；如只想听即时反馈，请手动关闭击打音。不会自动改变其他设置。</p>
+        ${this.buttonCueSummaryHtml()}
         <p class="wmai-tune-help">正解音为合成节拍提示，与击打音独立；只跟随 A，不跟随 B。<br>基础设备偏移 ${this.offsetText()}（另在准备页校准）。<br>快捷键：[ ] 调 A，, . 调 B。</p>
         ${this.timingNeedsCalibration ? '<p class="wmai-timing-warning">旧 A/B 使用了错误单位，已重置，请重新校准。旧记录未删除，可供回退。</p>' : ''}
       </div>`);
+    card?.querySelector<HTMLInputElement>('[aria-label="即时按键音"]')?.addEventListener('change', (e) => {
+      this.setButtonCue((e.target as HTMLInputElement).checked);
+    });
     card?.querySelector<HTMLInputElement>('[aria-label="正解音"]')?.addEventListener('change', (e) => {
       this.setTimingSounds((e.target as HTMLInputElement).checked, this.hitEnabled);
     });

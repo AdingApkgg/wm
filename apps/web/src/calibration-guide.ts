@@ -43,6 +43,7 @@ function snapshotHtml(settings: RunSettings, title: string): string {
     <p>A ${decimal(settings.a, true)} 帧 · B ${decimal(settings.b, true)} 帧</p>
     <p>设备偏移 ${decimal(settings.offsetMs, true)} ms · 流速 ${decimal(settings.speed)}</p>
     <p>正解音 ${settings.guide ? '开' : '关'} · 击打音 ${settings.hit ? '开' : '关'}</p>
+    <p>即时按键音 ${settings.buttonCue === undefined ? '未记录（旧报告无此字段；仅比较时按关兼容）' : settings.buttonCue ? '开' : '关'}</p>
   </section>`;
 }
 
