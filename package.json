@@ -7,9 +7,11 @@
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
-    "build": "bun run --cwd apps/web build",
+    "build": "bun run --cwd apps/web build && bun run --cwd apps/api build",
+    "dev:api": "bun run --cwd apps/api dev",
+    "test:api": "vitest run --project unit apps/api/test",
     "preview": "bun run --cwd apps/web preview",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc --noEmit -p apps/api/tsconfig.json",
     "test": "vitest run",
     "test:unit": "vitest run --project unit --project views --project storage-browser",
     "test:property": "vitest run --project unit .property.test.ts",

@@ -99,6 +99,14 @@ const CSS = `
   border:1px solid #ffffff22; background:#ffffff0d; color:#eef; outline:none;
   font:inherit; font-size:clamp(11px,2cqw,16px); }
 .wmai-search:focus { border-color:#6cf8; background:#ffffff14; }
+.wmai-online-card { display:flex; flex-direction:column; box-sizing:border-box;
+  max-height:calc(100dvh - 28px); overflow-y:auto; overscroll-behavior:contain; }
+.wmai-online-card > :not(.wmai-list) { flex-shrink:0; }
+.wmai-online-card .wmai-list { flex:0 1 auto; min-height:44px; }
+.wmai-online-card .wmai-search { box-sizing:border-box; min-height:44px; }
+.wmai-online-card .wmai-btn:disabled { opacity:.45; cursor:default; }
+.wmai-catalog-notice { color:#ffd76a; font-size:clamp(11px,1.8cqw,14px); line-height:1.5; overflow-wrap:anywhere; }
+.wmai-online-card .wmai-attr { overflow-wrap:anywhere; }
 .wmai-attr { margin-top:.7em; font-size:clamp(9px,1.5cqw,12px); color:#5a7; }
 .wmai-attr a { color:#6cf; }
 .wmai-list { max-height:46cqw; overflow-y:auto; margin:.5em -.4em; text-align:left;

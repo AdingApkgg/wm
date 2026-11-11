@@ -149,14 +149,14 @@ const test = browserTests({ path: '/', state: 'select' });
     const b = new Promise((r) => { releaseB = r; });
     const seenA = new Promise((r) => { enteredA = r; });
     const seenB = new Promise((r) => { enteredB = r; });
-    await p.route('https://raw.githubusercontent.com/AdingApkgg/adx-dl/main/data/catalog/index.json', async (route) => {
+    await p.route('**/api/catalog?**', async (route) => {
       const first = ++count === 1;
       (first ? enteredA : enteredB)();
       await (first ? a : b);
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ generated_at: first ? '2026-01-01' : '2026-02-02', source: 'Test', attribution: 'Test', entries: [] }) });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ generatedAt: first ? '2026-01-01' : '2026-02-02', source: 'Test', attribution: 'Test', entries: [], total: 0, matched: 0, offset: 0, nextOffset: null, revision: first ? 'a' : 'b', stale: false }) }).catch(() => { /* The older browser request is deliberately aborted. */ });
     });
     try {
-      await p.evaluate(() => { window.wmai.state = 'online'; window.__catalogA = window.wmai.refreshCatalog(); });
+      await p.evaluate(() => { window.wmai.state = 'online'; window.wmai.showOnline(); window.__catalogA = window.wmai.refreshCatalog(); });
       await seenA;
       await p.evaluate(() => { window.__catalogB = window.wmai.refreshCatalog(); });
       await seenB;
@@ -171,12 +171,13 @@ const test = browserTests({ path: '/', state: 'select' });
   });
 
   test('catalog refresh failure stays visible and offers a touch retry', async (p) => {
-    await p.route('https://raw.githubusercontent.com/AdingApkgg/adx-dl/main/data/catalog/index.json', (r) => r.fulfill({ status: 503, body: 'offline' }));
+    await p.route('**/api/catalog?**', (r) => r.fulfill({ status: 503, body: JSON.stringify({ error: { code: 'UNAVAILABLE', message: 'offline' } }), contentType: 'application/json' }));
     await p.evaluate(async () => {
       const g = window.wmai;
       g.catalog = { generatedAt: '2026-01-01', attribution: 'Test', source: 'Test', entries: [] };
       g.online = [];
       g.state = 'online';
+      g.showOnline();
       await g.refreshCatalog();
     });
     check((await p.locator('.wmai-card').innerText()).includes('刷新失败'), 'cached results erased the refresh error');

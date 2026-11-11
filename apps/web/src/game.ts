@@ -53,7 +53,7 @@ import {
   entryLevels,
   fetchEntrySong,
   loadCatalog,
-  searchCatalog,
+  fetchCatalogEntry,
 } from './sources/catalog';
 import { makeThumb } from './sources/thumb';
 import { diagnostics as serialDiagnostics, serial } from './serial';
@@ -157,6 +157,11 @@ export class Game {
   private countUntil = 0;
   private catalog: Catalog | null = null;
   private catalogVersion = 0;
+  private catalogController: AbortController | null = null;
+  private catalogSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  private onlineQuery = '';
+  private onlineBusy = false;
+  private onlineNextOffset: number | null = null;
   private importVersion = 0;
   private online: CatalogEntry[] = [];
   private onlineSel = 0;
@@ -298,6 +303,7 @@ export class Game {
   }
 
   private async enter(s: Screen) {
+    this.cancelCatalogRequest();
     this.stopButtonCue();
     this.touchPanel.clear();
     this.loadController?.abort();
@@ -555,6 +561,7 @@ export class Game {
       case 'quit': this.quit(); return;
       case 'online': this.go({ name: 'online' }); return;
       case 'catalogrefresh': if (this.state === 'online') void this.refreshCatalog(); return;
+      case 'catalogmore': if (this.state === 'online' && !this.onlineBusy && this.onlineNextOffset !== null) void this.requestOnlinePage(false, true); return;
       case 'import': this.filePicker.click(); return;
       case 'diffup': this.cycleDiff(1); this.showCard(); return;
       case 'diffdn': this.cycleDiff(-1); this.showCard(); return;
@@ -823,6 +830,7 @@ export class Game {
   async openFiles(files: File[]) {
     const packages = files.filter((f) => /\.(adx|zip)$/i.test(f.name));
     if (!packages.length) return;
+    this.cancelCatalogRequest();
     this.stopButtonCue();
     this.touchPanel.clear();
     this.loadController?.abort();
@@ -868,55 +876,135 @@ export class Game {
 
   /* ──────── online catalogue ──────── */
 
-  /** An `adxdl:` link names a catalogue entry, which need not be in the current 60-row search. */
+  /** Resolve deep links by ID, never by downloading the entire catalogue. */
   private async onlineById(id: string, signal?: AbortSignal): Promise<CatalogEntry | null> {
     if (!id.startsWith('adxdl:')) return null;
-    if (!this.catalog) {
-      try {
-        const catalog = await loadCatalog();
-        signal?.throwIfAborted();
-        this.catalog = catalog;
-      }
-      catch (err) { throw new Error(`目录载入失败：${(err as Error).message}`); }
-    }
+    signal?.throwIfAborted();
     const key = id.slice('adxdl:'.length);
-    return this.catalog.entries.find((e) => e.id === key) ?? null;
+    const known = this.online.find(e => e.id === key) ?? this.catalog?.entries.find(e => e.id === key);
+    if (known) return known;
+    try { return await fetchCatalogEntry(key, signal); }
+    catch (err) {
+      signal?.throwIfAborted();
+      throw new Error(`目录载入失败：${(err as Error).message}`);
+    }
+  }
+
+  private cancelCatalogRequest() {
+    if (this.catalogSearchTimer !== null) clearTimeout(this.catalogSearchTimer);
+    this.catalogSearchTimer = null;
+    this.catalogController?.abort();
+    this.catalogController = null;
+    this.onlineBusy = false;
   }
 
   private async openOnline() {
-    const version = ++this.catalogVersion;
+    this.cancelCatalogRequest();
     this.state = 'online';
+    this.onlineQuery = '';
+    this.online = [];
     this.onlineSel = 0;
+    this.onlineNextOffset = null;
     this.showOnline('载入目录…');
+    await this.requestOnlinePage();
+  }
+
+  private async requestOnlinePage(force = false, append = false) {
+    if (this.state !== 'online') return;
+    if (this.catalogSearchTimer !== null) clearTimeout(this.catalogSearchTimer);
+    this.catalogSearchTimer = null;
+    this.catalogController?.abort();
+    const controller = new AbortController();
+    this.catalogController = controller;
+    const version = ++this.catalogVersion;
+    const query = this.onlineQuery;
+    const offset = append ? this.onlineNextOffset : 0;
+    if (offset === null) return;
+    this.onlineBusy = true;
+    this.setOnlineNotice(force ? '刷新目录…' : append ? '载入更多…' : '搜索目录…');
+    this.syncOnlineActions();
     try {
-      const catalog = await loadCatalog();
-      if (version !== this.catalogVersion || this.state !== 'online') return;
+      const catalog = await loadCatalog(force, {
+        query, offset, revision: append ? this.catalog?.revision : undefined, signal: controller.signal,
+      });
+      if (version !== this.catalogVersion || this.state !== 'online' || controller.signal.aborted) return;
       this.catalog = catalog;
-      this.online = searchCatalog(catalog.entries, '');
-      this.showOnline();
+      this.online = append ? [...this.online, ...catalog.entries] : catalog.entries;
+      if (!append) this.onlineSel = 0;
+      this.onlineNextOffset = catalog.nextOffset ?? null;
+      this.onlineBusy = false;
+      this.setOnlineNotice(catalog.stale ? '当前为缓存目录；上游暂不可用或正在更新。' : '');
+      this.renderOnlineList(append);
+      this.updateOnlineSummary();
     } catch (err) {
-      if (version === this.catalogVersion && this.state === 'online') this.showOnline(`目录载入失败：${(err as Error).message}`);
+      if (version !== this.catalogVersion || this.state !== 'online' || controller.signal.aborted) return;
+      if (append && (err as { code?: string }).code === 'CATALOG_CHANGED') {
+        this.online = [];
+        this.onlineNextOffset = null;
+        await this.requestOnlinePage(false, false);
+        return;
+      }
+      this.onlineBusy = false;
+      this.setOnlineNotice(`${force ? '刷新失败' : '目录载入失败'}：${(err as Error).message}`);
+      this.renderOnlineList(true);
+    } finally {
+      if (this.catalogController === controller) this.catalogController = null;
+      if (version === this.catalogVersion && this.state === 'online') {
+        this.onlineBusy = false;
+        this.syncOnlineActions();
+      }
     }
+  }
+
+  private setOnlineNotice(text: string) {
+    const notice = this.onlineInput?.parentElement?.querySelector<HTMLElement>('.wmai-catalog-notice');
+    if (notice) notice.textContent = text;
+  }
+
+  private updateOnlineSummary() {
+    const card = this.onlineInput?.parentElement, cat = this.catalog;
+    if (!card || !cat) return;
+    const summary = card.querySelector('[data-catalog-summary]');
+    if (summary) summary.textContent = `${cat.total ?? cat.entries.length} 首 · 匹配 ${cat.matched ?? cat.entries.length} 首 · 已显示 ${this.online.length} 首 · 更新于 ${cat.generatedAt.slice(0, 10)}${cat.stale ? ' · 缓存' : ''}`;
+    const credit = card.querySelector('[data-catalog-credit]');
+    if (credit) credit.textContent = cat.attribution;
+  }
+
+  private syncOnlineActions() {
+    const more = this.onlineInput?.parentElement?.querySelector<HTMLButtonElement>('[data-act="catalogmore"]');
+    if (more) more.disabled = this.onlineBusy || this.onlineNextOffset === null;
   }
 
   /** Rendered once; only the result list is redrawn as you type, so the field keeps focus. */
   private showOnline(notice?: string) {
     const cat = this.catalog;
     const card = this.hud.showCard(`
-      <h1>在线曲库</h1><h2>${cat ? `${cat.entries.length} 首　目录更新于 ${cat.generatedAt.slice(0, 10)}` : 'ADX 谱面资源'}</h2>
-      <input class="wmai-search" placeholder="搜索标题 / 曲师 / 别名" spellcheck="false" />
-      <div class="wmai-list">${notice ? `<div class="wmai-empty">${escapeHtml(notice)}</div>` : ''}</div>
+      <h1>在线曲库</h1><h2 data-catalog-summary>${cat ? `${cat.total ?? cat.entries.length} 首　目录更新于 ${escapeHtml(cat.generatedAt.slice(0, 10))}` : 'ADX 谱面资源'}</h2>
+      <input class="wmai-search" aria-label="搜索在线曲库" placeholder="搜索标题 / 曲师 / 别名" spellcheck="false" maxlength="128" />
+      <div class="wmai-catalog-notice" role="status">${escapeHtml(notice ?? '')}</div>
+      <div class="wmai-list"></div>
       <div class="hint"><span class="key">↑↓</span> 选择　<span class="key">Enter</span> 开始　<span class="key">Esc</span> 返回　<span class="key">⌘/Ctrl+S</span> 收藏　<span class="key">F5</span> 刷新目录</div>
-      <div class="wmai-attr">谱面数据来自 <a href="https://adxdls.saop.cc" target="_blank" rel="noreferrer">ADX 谱面资源</a>，CC BY 4.0；音频与曲绘由其服务器直接提供</div>`);
+      <div class="wmai-attr"><span data-catalog-credit>${escapeHtml(cat?.attribution ?? '谱面数据来自 ADX 谱面资源，CC BY 4.0')}</span> · <a href="https://adxdls.saop.cc" target="_blank" rel="noreferrer">源站</a>；音频与曲绘直接提供</div>`);
+    card?.classList.add('wmai-online-card');
     const input = card?.querySelector<HTMLInputElement>('.wmai-search') ?? null;
     this.onlineInput = input;
-    this.hud.setActions([{ label: '刷新目录', act: 'catalogrefresh' }, { label: '返回', act: 'back' }]);
+    this.hud.setActions([{ label: '刷新目录', act: 'catalogrefresh' }, { label: '加载更多', act: 'catalogmore' }, { label: '返回', act: 'back' }]);
+    this.syncOnlineActions();
     if (!input) return;
+    input.value = this.onlineQuery;
     input.addEventListener('input', () => {
-      if (!this.catalog) return;
-      this.online = searchCatalog(this.catalog.entries, input.value);
+      this.onlineQuery = input.value;
+      if (this.catalogSearchTimer !== null) clearTimeout(this.catalogSearchTimer);
+      this.catalogController?.abort();
+      ++this.catalogVersion;
+      this.online = [];
       this.onlineSel = 0;
+      this.onlineNextOffset = null;
+      this.onlineBusy = true;
+      this.setOnlineNotice('搜索中…');
       this.renderOnlineList();
+      this.syncOnlineActions();
+      this.catalogSearchTimer = setTimeout(() => { void this.requestOnlinePage(); }, 180);
     });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowDown') this.onlineSel = Math.min(this.online.length - 1, this.onlineSel + 1);
@@ -933,9 +1021,10 @@ export class Game {
     if (this.catalog && !notice) this.renderOnlineList();
   }
 
-  private renderOnlineList() {
+  private renderOnlineList(keepScroll = false) {
     const list = this.onlineInput?.parentElement?.querySelector<HTMLElement>('.wmai-list');
     if (!list) return;
+    const scrollTop = list.scrollTop;
     list.innerHTML = this.online.length ? this.online.map((e, i) => `
       <div class="wmai-row${i === this.onlineSel ? ' sel' : ''}" data-i="${i}">
         <img class="cv" loading="lazy" src="${escapeHtml(coverUrl(e))}" alt=""
@@ -943,36 +1032,31 @@ export class Game {
         <span class="t">${escapeHtml(e.title)} <span class="a">${escapeHtml(e.artist)}</span></span>
         <span class="lv">${escapeHtml(entryLevels(e))}</span>
         <span class="sc">${this.savedIds.has(`adxdl:${e.id}`) ? '★' : ''}</span>
-      </div>`).join('') : '<div class="wmai-empty">没有匹配的曲目</div>';
+      </div>`).join('') : `<div class="wmai-empty">${this.onlineBusy ? '正在载入…' : '没有匹配的曲目'}</div>`;
     list.querySelectorAll<HTMLElement>('.wmai-row').forEach((row) => {
       row.addEventListener('click', () => void this.chooseOnline(Number(row.dataset.i)));
     });
-    list.querySelector('.wmai-row.sel')?.scrollIntoView({ block: 'nearest' });
+    if (keepScroll) list.scrollTop = scrollTop;
+    else list.querySelector('.wmai-row.sel')?.scrollIntoView({ block: 'nearest' });
   }
 
   private async refreshCatalog() {
-    const version = ++this.catalogVersion;
-    this.showOnline('刷新目录…');
-    try {
-      const catalog = await loadCatalog(true);
-      if (version !== this.catalogVersion || this.state !== 'online') return;
-      this.catalog = catalog;
-      this.online = searchCatalog(catalog.entries, '');
-      this.showOnline();
-    } catch (err) {
-      if (version === this.catalogVersion && this.state === 'online') this.showOnline(`刷新失败：${(err as Error).message}`);
-    }
+    if (this.state !== 'online') return;
+    this.onlineQuery = this.onlineInput?.value ?? this.onlineQuery;
+    await this.requestOnlinePage(true);
   }
 
   /** Pull a catalogue entry's three files down and file them in the local library. */
   private async saveOnline(i: number) {
+    if (this.onlineBusy) return;
+    const version = this.catalogVersion;
     const entry = this.online[i];
     const cat = this.catalog;
     if (!entry || !cat) return;
     const id = `adxdl:${entry.id}`;
-    if (this.savedIds.has(id)) { this.showOnline(`已经收藏过《${entry.title}》`); return; }
+    if (this.savedIds.has(id)) { this.setOnlineNotice(`已经收藏过《${entry.title}》`); return; }
 
-    this.showOnline(`收藏中：${entry.title}…`);
+    this.setOnlineNotice(`收藏中：${entry.title}…`);
     try {
       const [maidata, audio, bg] = await Promise.all([
         fetch(entry.files.maidata).then((r) => r.text()),
@@ -993,13 +1077,17 @@ export class Game {
         addedAt: Date.now(),
       });
       await this.refreshLibrary();
-      this.showOnline(`已收藏《${entry.title}》，离线也能玩`);
+      if (this.state === 'online') {
+        this.renderOnlineList(true);
+        if (version === this.catalogVersion) this.setOnlineNotice(`已收藏《${entry.title}》，离线也能玩`);
+      }
     } catch (err) {
-      this.showOnline(`收藏失败：${(err as Error).message}`);
+      if (this.state === 'online' && version === this.catalogVersion) this.setOnlineNotice(`收藏失败：${(err as Error).message}`);
     }
   }
 
   private chooseOnline(i: number) {
+    if (this.onlineBusy) return;
     const entry = this.online[i];
     if (!entry) return;
     this.onlineSel = i;

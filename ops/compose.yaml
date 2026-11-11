@@ -8,6 +8,13 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - /home/i/.local/share/wmai:/srv:ro
+      # Pre-create on the host; bind the directory so socket replacement is visible.
+      - type: bind
+        source: /home/i/.local/share/wmai-api/run
+        target: /run/wmai-api
+        read_only: true
+        bind:
+          create_host_path: false
     read_only: true
     tmpfs:
       - /config

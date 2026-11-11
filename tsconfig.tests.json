@@ -16,6 +16,8 @@
     "test/**/*.ts",
     "packages/*/test/**/*.test.ts",
     "apps/web/test/**/*.test.ts",
+    "apps/api/src/**/*.ts",
+    "apps/api/test/**/*.test.ts",
     "apps/web/test/support/**/*.ts"
   ]
 }

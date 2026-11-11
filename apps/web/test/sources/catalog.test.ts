@@ -18,8 +18,9 @@ const entry: CatalogEntry = {
   page_url: 'https://catalog.example/42',
 };
 const rawCatalog = {
-  generated_at: '2026-01-01', attribution: 'ADX catalogue — CC BY 4.0',
+  generatedAt: '2026-01-01', attribution: 'ADX catalogue — CC BY 4.0',
   source: 'https://catalog.example', entries: [entry],
+  total: 1, matched: 1, offset: 0, nextOffset: null, revision: 'rev-1', stale: false,
 };
 const chart = '&title=Test song\n&wholebpm=120\n&inote_7=\n(120){4}1,2,3,4,E';
 let stored: Map<string, unknown>;
@@ -36,7 +37,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const catalogUrl = 'https://raw.githubusercontent.com/AdingApkgg/adx-dl/main/data/catalog/index.json';
+const catalogUrl = '/api/catalog?q=&offset=0&limit=60';
+const cacheKey = 'adxdl-catalog-page-v2';
 function mockHttp(handler: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>) {
   // Replace only HTTP; Response consumption, abort handling and cache logic stay real.
   vi.spyOn(globalThis, 'fetch').mockImplementation(handler);
@@ -56,7 +58,12 @@ function respond(body: string | null, init?: ResponseInit, url = 'https://charts
   });
 }
 function respondCatalog(body: string | null, init?: ResponseInit) {
-  respond(body, init, catalogUrl);
+  mockHttp(async (input) => {
+    if (![catalogUrl, `${catalogUrl}&refresh=1`].includes(String(input))) {
+      throw new Error(`Unexpected HTTP request: ${input}`);
+    }
+    return new Response(body, init);
+  });
 }
 
 // Simulate HTTP headers never arriving, or a body stalling after headers. Real Response
@@ -166,14 +173,32 @@ describe('fetchEntrySong HTTP boundary', () => {
 });
 
 describe('loadCatalog HTTP boundary and cache', () => {
-  // Catches dropping attribution, renaming fields incorrectly, or failing to filter missing files.
-  test('transforms a catalog and keeps attribution', async () => {
-    respondCatalog(JSON.stringify({ ...rawCatalog, entries: [entry, { ...entry, files: { ...entry.files, audio: '' } }] }));
+  // Keep attribution and all legacy entry fields (including Utage slot 7).
+  // Unplayable API entries are rejected below, not filtered out of a counted page.
+  test('reads the API page and keeps attribution', async () => {
+    respondCatalog(JSON.stringify(rawCatalog));
     const catalog = await loadCatalog(true);
-    expect(catalog).toEqual({
-      generatedAt: '2026-01-01', attribution: 'ADX catalogue — CC BY 4.0',
-      source: 'https://catalog.example', entries: [entry],
-    });
+    expect(catalog).toEqual(rawCatalog);
+    expect(catalog.entries[0]).toEqual(entry);
+  });
+  test.each([
+    ['missing files', undefined],
+    ['missing audio', { ...entry.files, audio: undefined }],
+    ['empty audio', { ...entry.files, audio: '' }],
+    ['empty maidata', { ...entry.files, maidata: '' }],
+    ['blank maidata', { ...entry.files, maidata: '  ' }],
+  ])('rejects %s rather than hiding it by filtering and corrupting pagination', async (_name, files) => {
+    const badEntry = { ...entry, id: 'bad', files };
+    for (const metadata of [
+      { total: 2, matched: 2, nextOffset: null },
+      { total: 3, matched: 3, nextOffset: 2 },
+    ]) {
+      stored.set(cacheKey, rawCatalog);
+      respondCatalog(JSON.stringify({ ...rawCatalog, ...metadata, entries: [entry, badEntry] }));
+      await expect(loadCatalog(true)).rejects.toThrow(/catalog.*invalid/i);
+      expect(stored.get(cacheKey)).toEqual(rawCatalog);
+      expect(meta.set).not.toHaveBeenCalled();
+    }
   });
   // Catches losing read-through caching: an offline second call must still return its data.
   test('returns cached data offline, while force refresh reports network errors', async () => {
@@ -183,6 +208,8 @@ describe('loadCatalog HTTP boundary and cache', () => {
     const catalog = await loadCatalog();
     expect(catalog.entries[0]?.id).toBe('42');
     expect(catalog.attribution).toBe('ADX catalogue — CC BY 4.0');
+    expect(catalog.stale).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
     await expect(loadCatalog(true)).rejects.toThrow(/offline/);
   });
   test('an older refresh cannot replace the newer cached catalogue', async () => {
@@ -195,18 +222,20 @@ describe('loadCatalog HTTP boundary and cache', () => {
     }));
     const first = loadCatalog(true);
     const second = loadCatalog(true);
-    newer(new Response(JSON.stringify({ ...rawCatalog, generated_at: '2026-02-02' })));
+    newer(new Response(JSON.stringify({ ...rawCatalog, generatedAt: '2026-02-02' })));
     await second;
-    older(new Response(JSON.stringify({ ...rawCatalog, generated_at: '2026-01-01' })));
+    older(new Response(JSON.stringify({ ...rawCatalog, generatedAt: '2026-01-01' })));
     await first;
+    mockHttp(async () => { throw new TypeError('offline'); });
     expect((await loadCatalog()).generatedAt).toBe('2026-02-02');
   });
-  test('uses previously stored Catalog shape unchanged', async () => {
+  test('does not mistake the old full-library cache for an API page', async () => {
     stored.set('adxdl-catalog', {
       generatedAt: 'old', attribution: 'Old attribution', source: 'old source', entries: [entry],
     } satisfies Catalog);
     respondCatalog('broken');
-    expect((await loadCatalog()).attribution).toBe('Old attribution');
+    await expect(loadCatalog()).rejects.toThrow(/JSON/);
+    expect(meta.get).not.toHaveBeenCalledWith('adxdl-catalog');
   });
   test('storage denial does not reject a successful download', async () => {
     vi.spyOn(meta, 'get').mockRejectedValue(new Error('denied'));
@@ -224,12 +253,11 @@ describe('loadCatalog HTTP boundary and cache', () => {
   ] as const) {
     // Catches raw parser/TypeErrors and accidentally replacing a good cache with a fake success.
     test(`reports ${name} without replacing a good cache`, async () => {
-      stored.set('adxdl-catalog', {
-        generatedAt: 'old', attribution: 'Cached credit', source: 'old source', entries: [entry],
-      });
+      stored.set(cacheKey, { ...rawCatalog, generatedAt: 'old', attribution: 'Cached credit' });
       respondCatalog(body);
       await expect(loadCatalog(true)).rejects.toThrow(message);
       expect((await loadCatalog()).attribution).toBe('Cached credit');
+      expect(stored.get(cacheKey)).toMatchObject({ generatedAt: 'old' });
     });
   }
   test('reports catalog HTTP status', async () => {
@@ -239,7 +267,7 @@ describe('loadCatalog HTTP boundary and cache', () => {
   for (const phase of ['headers', 'body'] as const) {
     test(`times out catalog ${phase} within a minute`, async () => {
       vi.useFakeTimers();
-      stall(phase, catalogUrl);
+      stall(phase, `${catalogUrl}&refresh=1`);
       const result = observe(loadCatalog(true));
       await flush();
       vi.advanceTimersByTime(60_000);

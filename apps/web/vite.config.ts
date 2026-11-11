@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+const apiProxy = { '/api': { target: process.env.WMAI_API_ORIGIN || 'http://127.0.0.1:3102' } };
 
 export default defineConfig({
   plugins: [react()],
@@ -18,11 +19,13 @@ export default defineConfig({
   server: {
     port: Number(process.env.PORT) || 3000,
     host: true,
+    proxy: apiProxy,
     /* tunneled origins (cloudflared) are not localhost, so vite has to be told they are ours;
        leading dot = any subdomain, and preview needs its own copy (astro server.allowedHosts spec) */
     allowedHosts: ['.trycloudflare.com', '.saop.cc', 'localhost'],
   },
   preview: {
+    proxy: apiProxy,
     allowedHosts: ['.trycloudflare.com', '.saop.cc', 'localhost'],
   },
 });

@@ -1,0 +1,49 @@
+[Unit]
+Description=WMAI catalog metadata API (Bun + Hono)
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/home/i/.local/share/wmai-api/current
+Environment=NODE_ENV=production
+Environment=WMAI_API_SOCKET=/home/i/.local/share/wmai-api/run/api.sock
+Environment=WMAI_CATALOG_CACHE_FILE=/home/i/.local/share/wmai-api/cache/catalog.json
+Environment=HTTP_PROXY=http://127.0.0.1:11090
+Environment=HTTPS_PROXY=http://127.0.0.1:11090
+Environment=ALL_PROXY=http://127.0.0.1:11090
+Environment=NO_PROXY=localhost,127.0.0.1,::1
+Environment=http_proxy=http://127.0.0.1:11090
+Environment=https_proxy=http://127.0.0.1:11090
+Environment=all_proxy=http://127.0.0.1:11090
+Environment=no_proxy=localhost,127.0.0.1,::1
+# Provision persistent directories before starting; never auto-create them here.
+ExecStartPre=/usr/bin/test -d /home/i/.local/share/wmai-api/run
+ExecStartPre=/usr/bin/test -w /home/i/.local/share/wmai-api/run
+ExecStartPre=/usr/bin/test -d /home/i/.local/share/wmai-api/cache
+ExecStartPre=/usr/bin/test -w /home/i/.local/share/wmai-api/cache
+ExecStartPre=/usr/bin/test -r /home/i/.local/share/wmai-api/current/index.js
+# Only remove this service's stale socket, owned by the user running the unit.
+# Ordinary files, symlinks and sockets owned by another user cause a safe failure.
+ExecStartPre=/usr/bin/find /home/i/.local/share/wmai-api/run -mindepth 1 -maxdepth 1 -name api.sock -type s -user %u -delete
+ExecStartPre=/usr/bin/test ! -e /home/i/.local/share/wmai-api/run/api.sock
+ExecStartPre=/usr/bin/test ! -L /home/i/.local/share/wmai-api/run/api.sock
+ExecStart=/home/i/.bun/bin/bun /home/i/.local/share/wmai-api/current/index.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=20s
+UMask=0022
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=512M
+TasksMax=64
+LimitNOFILE=8192
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=wmai-api
+
+[Install]
+WantedBy=default.target

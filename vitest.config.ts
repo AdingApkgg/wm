@@ -35,7 +35,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit', environment: 'node',
-          include: ['packages/*/test/**/*.test.ts', 'apps/web/test/**/*.test.ts', 'test/**/*.test.ts'],
+          include: ['packages/*/test/**/*.test.ts', 'apps/web/test/**/*.test.ts', 'apps/api/test/**/*.test.ts', 'test/**/*.test.ts'],
           exclude: ['apps/web/test/calibration-guide.test.ts', 'apps/web/test/latency-view.test.ts', '**/*.browser.test.ts'],
           testTimeout: 20_000,
         },
@@ -75,7 +75,7 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'v8',
-      include: ['packages/gameplay/src/**/*.ts', 'packages/audio/src/**/*.ts', 'apps/web/src/**/*.{ts,tsx}'],
+      include: ['packages/gameplay/src/**/*.ts', 'packages/audio/src/**/*.ts', 'apps/web/src/**/*.{ts,tsx}', 'apps/api/src/**/*.ts'],
       exclude: ['**/*.d.ts'],
       reporter: ['text-summary', 'html', 'lcov'],
       reportsDirectory: 'coverage',

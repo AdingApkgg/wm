@@ -11,6 +11,7 @@ Built on the renderer from [maimai-prober-frontend](https://github.com/Lxns-Netw
 
 ```
 apps/web               Vite + React front end: router shell, song select, play, result, import, online catalogue
+apps/api               Hono + native Bun: same-origin catalogue cache, search, pages and ID lookup
 packages/chart-engine  vendored chart parser, renderer and effects (upstream code, import paths only)
 packages/gameplay      headless judgment: playables, sensor pads, slide geometry, slide tracing
 packages/audio         track clock and sound effects on one AudioContext
@@ -25,6 +26,7 @@ without a browser (`packages/gameplay/test/session.test.ts`).
 ```sh
 bun install
 bun run dev          # http://localhost:3000
+bun run dev:api      # second terminal: metadata API on 127.0.0.1:3102
 bun run typecheck    # tsc -b across all projects
 bun run test         # all Vitest projects, including real-browser checks
 bun run test:unit    # headless logic + generated view checks
@@ -94,6 +96,37 @@ a pending load can be cancelled. Leaving the page invalidates late results inste
 player back into a ready screen. Catalogue/chart requests and audio preparation have a 15-second
 deadline each. Audio still falls back to media streaming when the source does not allow CORS.
 
+### Same-origin catalogue API
+
+The browser requests `/api/catalog?q=...&offset=0&limit=60`, not the upstream multi-megabyte index.
+Hono fetches one fixed GitHub metadata URL, validates it and keeps a process-wide last-good snapshot.
+Search ranks exact/prefix/contains matches across the entire library before paging; pages include
+`total`, `matched`, `nextOffset`, `revision`, update date and attribution. Pagination supplies the
+revision and restarts at page zero on a 409 rather than mixing catalogue versions. Deep links outside
+the visible pages use `/api/catalog/<id>`; existing `adxdl:<id>` score/library identities do not change.
+Audio, artwork and selected chart text retain their existing direct-source paths: the API is not an
+arbitrary URL or media proxy. Collection downloads are not redesigned into a new media service.
+
+The API uses a five-minute TTL, one shared refresh, a 30-second refresh cooldown, conditional upstream
+ETag/Last-Modified requests, and a maximum 24-hour last-good fallback marked `stale`. Upstream reads
+have a 10-second whole-response/parse budget and a 16MiB decoded-body limit. JSON parse cannot be
+preempted, but a result finishing over budget is rejected. Optional disk snapshots are validated and
+atomically replaced; corrupt/error/oversize responses cannot replace good data. API responses have
+ETags and bounded HTTP caching; refresh/error/stale responses are not presented as a fresh update.
+
+The client debounces search for 180ms, cancels superseded requests, checks response ownership and
+updates the list without replacing the focused search field. Only a valid default page is persisted
+under a new IndexedDB key for explicitly stale offline fallback; searches do not silently reuse an
+unrelated page or the old whole-catalogue cache. An already-started IDB transaction is not retractable,
+but serialized writes prevent an older completion from finally replacing a newer successful page.
+
+Run `bun run dev:api` beside `bun run dev`; Vite dev/preview proxies `/api` to loopback 3102
+(`WMAI_API_ORIGIN` overrides it). `bun run test:api` exercises real Hono Request/Response handling under
+Node/Vitest. Production runs a bundled Bun USER service behind Caddy through a Unix socket, without
+a new public port or a shared Tunnel change. See `ops/README.md` for the API-first rollout, persistent
+cache, socket permissions and paired rollback. `/api/health` is liveness only; verify catalogue data
+before publishing its dependent frontend.
+
 **画面设置** on the ready card adjusts background brightness (0–40%), the judgment ring/points, and
 extra hit rings. These display-only preferences persist in `localStorage.wmai_scene`; input geometry
 and judgment windows do not change. Background images composite below the opaque note canvas and
@@ -117,6 +150,7 @@ changed by this test-runner setup.
 - `bun run test`: all projects, one exit status; a failed browser assertion fails the command.
 - `bun run test:unit`: pure Node tests, generated views and native IndexedDB checks in Browser Mode.
 - `bun run test:storage`: storage integration/model tests plus their native Chromium counterparts.
+- `bun run test:api`: Hono routes, cache/validation/deadline and persistent-snapshot checks.
 - `bun run test:property`: bounded fast-check properties for storage, serial packets, timing and scores.
 - `bun run test:latency`: input metadata, bounded latency statistics, native views and full-app diagnostics.
 - `bun run test:hud`: HUD behavior at 320px in normal/reduced-motion Browser Mode projects.
@@ -136,7 +170,7 @@ Playwright's browser with `bun run test:install-browser`. Keep the configured `H
 tests. `WMAI_TEST_PORT` overrides the dedicated E2E port; an occupied port fails instead of silently
 attaching to another server. The production service on port 3101 is never used by these tests.
 
-Coverage includes maintained gameplay/audio/web sources, not the byte-identical vendored engine.
+Coverage includes maintained gameplay/audio/web/API sources, not the byte-identical vendored engine.
 E2E exercises a separate app server and is not included in the V8 coverage command: its pass/fail
 results are real, but its app execution is not silently claimed as instrumented line coverage.
 Test failure artifacts and reports stay in ignored `test-results/` and `coverage/`, never the public
