@@ -54,6 +54,8 @@ const CSS = `
 .wmai-btn.pri { background:#2f6fd0; border-color:#6cf8; }
 /* Optional scene settings: wrap within the existing card, including on small phones. */
 .wmai-settings { display:grid; gap:.5em; width:100%; min-width:0; text-align:left; }
+.wmai-scene-settings { max-height:min(65dvh,calc(100dvh - 190px)); overflow-y:auto;
+  overscroll-behavior:contain; }
 .wmai-setting { display:flex; flex-wrap:wrap; align-items:center; gap:.4em .8em;
   min-width:0; min-height:44px; overflow-wrap:anywhere; }
 .wmai-setting > * { min-width:0; max-width:100%; }

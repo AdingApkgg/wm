@@ -29,10 +29,12 @@ import {
   isWifi,
   parseMaidata,
   pointAlongPath,
+  pads,
   wifiRays,
 } from '@wmai/gameplay';
 import { TimingTimeline } from '@wmai/chart-engine/core/timing/TimingTimeline';
 import { Hud } from './hud';
+import { TouchPanelView } from './touch-panel';
 import { type SceneSettings, scenePreferences } from './scene';
 import { JUDGE_UNIT, clampStep, loadTimingPreferences, saveTimingPreferences, timingClocks } from './timing';
 import { guideTimes } from './guide-events';
@@ -108,6 +110,7 @@ export class Game {
   private hud!: Hud;
   private canvas!: HTMLCanvasElement;
   private renderer!: MainRenderer;
+  private touchPanel!: TouchPanelView;
 
   private audio = new AudioEngine();
   private sfx = new SoundBank();
@@ -192,6 +195,7 @@ export class Game {
     this.canvas = document.createElement('canvas');
     this.hud.field.appendChild(this.canvas);
     this.renderer = new MainRenderer(this.canvas);
+    this.touchPanel = new TouchPanelView(this.hud.field);
     this.renderer.setPreviewOverlays(false);   // BPM / beat / counters belong to the previewer
 
     this.loadPrefs();
@@ -200,6 +204,9 @@ export class Game {
     this.renderer.setShowHitEffect(false);
     this.renderer.setShowFireworks(false);
     this.input.init(this.canvas, () => this.layout());
+    this.input.onAreaChange = (area, held) => {
+      if (this.state === 'playing' && document.visibilityState === 'visible') this.touchPanel.setHeld(area, held);
+    };
     this.initSerial();
     await this.audio.init();
     const ctx = this.audio.context;
@@ -208,7 +215,12 @@ export class Game {
       try { this.buttonCue.init(ctx, this.audio.output); } catch { /* Optional feedback must not block play. */ }
     }
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'visible') this.stopButtonCue();
+      if (document.visibilityState !== 'visible') {
+        this.stopButtonCue();
+        this.touchPanel.clear();
+      } else if (this.state === 'playing') {
+        this.syncTouchFeedback();
+      }
     });
 
     this.initFileInput();
@@ -287,6 +299,7 @@ export class Game {
 
   private async enter(s: Screen) {
     this.stopButtonCue();
+    this.touchPanel.clear();
     this.loadController?.abort();
     this.loadController = null;
     this.sceneOpen = false;
@@ -375,12 +388,21 @@ export class Game {
   private resize() {
     this.renderer.resize();
     this.renderer.setHiSpeed(this.speed);
+    this.touchPanel.setLayout(this.layout());
     if (this.state !== 'playing') this.renderer.renderEmptyStage();
   }
 
   private layout(): Layout {
     const c = this.renderer.getRenderContext();
     return { cx: c.centerX, cy: c.centerY, radius: c.radius };
+  }
+
+  /** Restore held input visuals without inventing a fresh touch or changing input state. */
+  private syncTouchFeedback() {
+    this.touchPanel.clear();
+    for (const area of ['C' as Area, ...pads(this.layout()).map(p => p.area)]) {
+      this.touchPanel.setHeld(area, this.input.isAreaHeld(area), false);
+    }
   }
 
   /* ──────── input bindings ──────── */
@@ -558,6 +580,7 @@ export class Game {
 
   private quit() {
     this.stopButtonCue();
+    this.touchPanel.clear();
     this.guide.stop();
     this.audio.stop();
     this.go({ name: 'select' });
@@ -665,6 +688,7 @@ export class Game {
     this.renderer.setJudgmentLineDesign(this.scene.line);
     this.hud.setBackgroundBrightness(this.scene.brightness);
     this.hud.setFeedback(this.scene.feedback);
+    this.touchPanel.setEnabled(this.scene.sensors, this.scene.touchFeedback);
   }
 
   private changeSpeed(d: number) {
@@ -733,6 +757,7 @@ export class Game {
     this.latencyOpen = false;
     this.latency.reset();
     this.cueStats.reset();
+    this.touchPanel.clear();
     this.activeLatency = null;
     this.hud.setBackground(song.bgUrl ?? null);
     this.hud.setCombo(0);
@@ -799,6 +824,7 @@ export class Game {
     const packages = files.filter((f) => /\.(adx|zip)$/i.test(f.name));
     if (!packages.length) return;
     this.stopButtonCue();
+    this.touchPanel.clear();
     this.loadController?.abort();
     this.loadController = null;
     this.catalogVersion++;
@@ -1057,6 +1083,7 @@ export class Game {
     this.input.flushButtons();
     this.input.flushAreas();
     this.state = 'playing';
+    this.syncTouchFeedback();
     this.endTimer = 0;
     this.consumed = new WeakSet();
     this.hitOk = new WeakSet();
@@ -1108,6 +1135,7 @@ export class Game {
     this.pausedAt = this.audio.pause();
     this.held.clear();
     this.state = 'paused';
+    this.touchPanel.clear();
     this.hud.clearFeedback();
     this.hud.setCombo(0);
     this.showCard();
@@ -1115,6 +1143,7 @@ export class Game {
 
   private resume() {
     this.stopButtonCue();
+    this.touchPanel.clear();
     /* rewind a beat's worth of music so the player can catch the flow again */
     this.pausedAt = Math.max(0, this.pausedAt - REWIND);
     this.state = 'countdown';
@@ -1127,6 +1156,7 @@ export class Game {
     this.input.flushAreas();
     this.lastFrame = 0;
     this.state = 'playing';
+    this.syncTouchFeedback();
     this.showCard();
     this.hud.setCombo(this.judge?.currentCombo ?? 0);
     this.guide.reset(this.pausedAt - this.offset - this.shiftA);
@@ -1152,6 +1182,7 @@ export class Game {
       settingsChanged: this.runSettingsChanged, interrupted: this.runPaused, complete,
     });
     this.stopButtonCue();
+    this.touchPanel.clear();
     this.guide.stop();
     this.audio.stop();
     this.renderer.setIsPlaying(false);
@@ -1327,6 +1358,7 @@ export class Game {
   /** Metronome setup; reached through the route so the card and the URL agree. */
   private beginCalibration() {
     this.stopButtonCue();
+    this.touchPanel.clear();
     this.guide.stop();
     const ctx = this.audio.context;
     if (!ctx) return;
@@ -1577,9 +1609,9 @@ export class Game {
   }
 
   private showSceneSettings() {
-    const { brightness, line, feedback } = this.scene;
+    const { brightness, line, feedback, sensors, touchFeedback } = this.scene;
     const card = this.hud.showCard(`<h1>画面设置</h1><h2>只改变显示，不改变判定或感应区域</h2>
-      <div class="wmai-settings">
+      <div class="wmai-settings wmai-scene-settings">
         <label class="wmai-setting">背景亮度 <output>${brightness}%</output>
           <input aria-label="背景亮度" type="range" min="0" max="40" step="1" value="${brightness}">
         </label>
@@ -1590,7 +1622,10 @@ export class Game {
             <option value="blind"${line === 'blind' ? ' selected' : ''}>隐藏</option>
           </select>
         </label>
-        <label class="wmai-setting"><input aria-label="击中闪圈" type="checkbox"${feedback ? ' checked' : ''}> 击中闪圈</label>
+        <label class="wmai-setting"><input aria-label="击中闪圈" type="checkbox"${feedback ? ' checked' : ''}> 击中闪圈（判定成功）</label>
+        <label class="wmai-setting"><input aria-label="触摸分区" type="checkbox"${sensors ? ' checked' : ''}> 内屏触摸分区 · 33 区</label>
+        <label class="wmai-setting"><input aria-label="触摸反馈" type="checkbox"${touchFeedback ? ' checked' : ''}> 触摸反馈 · 空摸也亮</label>
+        <p class="wmai-tune-help">游玩时触碰即亮；青色表示输入，不表示判定命中。分区显示不扩大感应范围；音效需另行开启。</p>
       </div>`);
     card?.querySelector<HTMLInputElement>('input[type="range"]')?.addEventListener('input', (e) => {
       const brightness = Number((e.target as HTMLInputElement).value);
@@ -1601,9 +1636,11 @@ export class Game {
     card?.querySelector<HTMLSelectElement>('select')?.addEventListener('change', (e) => {
       this.setSceneSettings({ ...this.scene, line: (e.target as HTMLSelectElement).value });
     });
-    card?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.addEventListener('change', (e) => {
-      this.setSceneSettings({ ...this.scene, feedback: (e.target as HTMLInputElement).checked });
-    });
+    for (const [label, key] of [['击中闪圈', 'feedback'], ['触摸分区', 'sensors'], ['触摸反馈', 'touchFeedback']] as const) {
+      card?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.addEventListener('change', (e) => {
+        this.setSceneSettings({ ...this.scene, [key]: (e.target as HTMLInputElement).checked });
+      });
+    }
     card?.querySelectorAll('input,select').forEach((el) => el.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).code !== 'Escape') e.stopPropagation();
     }));

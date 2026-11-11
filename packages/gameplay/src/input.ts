@@ -37,6 +37,8 @@ export class InputManager {
   public captureLatency = false;
   /** Runs synchronously after queue/hold updates; feedback failures never interrupt input. */
   public onButtonPress: ((press: ButtonPress) => void) | null = null;
+  /** Immediate logical pad holds, after queue/hold updates; feedback failures are isolated. */
+  public onAreaChange: ((area: Area, held: boolean) => void) | null = null;
   private keys = new Set<string>();
   /** live pointers → the sensor they are currently over */
   private pointers = new Map<number, Area | null>();
@@ -72,8 +74,15 @@ export class InputManager {
       this.buttonQueue.push({ value: btn, at, ...timing });
       for (const a of spokeAreas(btn)) this.areaQueue.push({ value: a, at, ...timing });
       this.notifyButtonPress(btn, at, 'keyboard', e.timeStamp);
+      if (this.onAreaChange) for (const area of spokeAreas(btn)) this.notifyAreaChange(area);
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      const wasHeld = this.keys.delete(e.code);
+      const btn = KEY_MAP[e.code];
+      if (wasHeld && btn && this.onAreaChange) {
+        for (const area of spokeAreas(btn)) this.notifyAreaChange(area);
+      }
+    });
 
     canvas.style.touchAction = 'none';
     const at = (e: PointerEvent): { area: Area | null; x: number; y: number } => {
@@ -90,6 +99,7 @@ export class InputManager {
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       const { area, x, y } = at(e);
       const when = e.timeStamp || performance.now();
+      const previous = this.pointers.get(e.pointerId);
       this.pointers.set(e.pointerId, area);
       /* the outer ring doubles as the eight buttons; only a fresh press counts */
       const L = this.layout();
@@ -101,6 +111,8 @@ export class InputManager {
         this.buttonQueue.push({ value: button, at: when, ...timing });
         this.notifyButtonPress(button, when, 'pointer', e.timeStamp);
       }
+      if (previous && previous !== area) this.notifyAreaChange(previous);
+      if (area) this.notifyAreaChange(area);
     });
 
     /* dragging across sensors is how slides get traced — no button presses here */
@@ -108,7 +120,8 @@ export class InputManager {
       const receivedAt = this.captureLatency ? performance.now() : undefined;
       if (!this.pointers.has(e.pointerId)) return;
       const { area } = at(e);
-      if (area !== this.pointers.get(e.pointerId)) {
+      const previous = this.pointers.get(e.pointerId);
+      if (area !== previous) {
         this.pointers.set(e.pointerId, area);
         if (area) {
           const when = e.timeStamp || performance.now();
@@ -116,10 +129,16 @@ export class InputManager {
             ? { timing: { source: 'pointer' as const, eventAt: domEventAt(e.timeStamp), receivedAt, queuedAt: performance.now() } } : {};
           this.areaQueue.push({ value: area, at: when, ...timing });
         }
+        if (previous) this.notifyAreaChange(previous);
+        if (area) this.notifyAreaChange(area);
       }
     });
 
-    const release = (e: PointerEvent) => { this.pointers.delete(e.pointerId); };
+    const release = (e: PointerEvent) => {
+      const previous = this.pointers.get(e.pointerId);
+      this.pointers.delete(e.pointerId);
+      if (previous) this.notifyAreaChange(previous);
+    };
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
     canvas.addEventListener('pointerleave', release);
@@ -172,6 +191,13 @@ export class InputManager {
       this.buttonQueue.push({ value: button, at, ...timing });
       this.notifyButtonPress(button, at, 'serial', at);
     }
+    this.notifyAreaChange(pad);
+  }
+
+  private notifyAreaChange(area: Area) {
+    if (!this.onAreaChange) return;
+    const pad = padOf(area);
+    try { this.onAreaChange(pad, this.isAreaHeld(pad)); } catch { /* feedback is best-effort */ }
   }
 
   private notifyButtonPress(button: number, at: number, source: InputSource, rawEventAt: number) {
@@ -182,14 +208,18 @@ export class InputManager {
 
   panelUp(area: Area) {
     const pad = padOf(area);
-    const n = (this.panel.get(pad) ?? 0) - 1;
+    const previous = this.panel.get(pad);
+    const n = (previous ?? 0) - 1;
     if (n > 0) this.panel.set(pad, n);
     else this.panel.delete(pad);
+    if (previous) this.notifyAreaChange(pad);
   }
 
   /** Drop every console hold — called when the cable is pulled so nothing sticks. */
   panelClear() {
+    const previous = this.onAreaChange ? [...this.panel.keys()] : null;
     this.panel.clear();
+    if (previous) for (const area of previous) this.notifyAreaChange(area);
   }
 
   /** Button presses since the last call, each with the time it happened. */

@@ -292,6 +292,40 @@ serial timestamps begin at JavaScript receipt. Automated/synthetic fixtures prov
 regressions, not hardware feel. Judgment windows, grading clocks, input geometry, the audio backend and
 vendored engine are unchanged; this phase does not optimize or replace the input/audio pipeline.
 
+### Touch regions and immediate visual feedback
+
+The playfield has a display-only SVG layer for all **33 logical touch regions**: A1–A8, B1–B8,
+C, D1–D8 and E1–E8. It draws the existing gameplay polygons and centre disc, including their gaps;
+it does not replace the renderer or change hit tests. `触摸分区` and `触摸反馈` in scene settings default
+on, independently of judgment success rings and every audio setting. Old scene preferences receive
+these defaults without a storage-schema change.
+
+While playing and visible, accepted input updates each region synchronously after the original
+input state/queues have changed. Empty touches also highlight. Keyboard A/B coverage, pointer
+cross-region motion, multiple simultaneous contacts and serial reference counts follow the existing
+logical held state. A short opacity-only release fade makes same-task down/up taps perceptible under
+normal rendering; this is not a guarantee that a blocked/background browser paints every short tap.
+C1/C2 share the logical C display. Highlight means **input state, not a successful judgment**.
+
+The optional input observer cannot consume grading queues or call JudgeSession. The original
+button/area ordering, event-time correction and frame advancement stay unchanged. Pause, countdown,
+hidden pages, routes/imports/chart adoption, calibration and end-of-run clear active visual residue;
+start/resume/return-to-visible silently restore currently held state without synthesizing input or a new pulse.
+Display settings do not automatically enable sounds. Physical controller mapping and lost-event
+recovery are not re-audited by this feature.
+
+Reference: fixed MajdataPlay commit
+[`33250cf7`, `DummyTouchPanelRenderer.cs`](https://github.com/TeamMajdata/MajdataPlay/blob/33250cf75ba2d3256d48583797b31b45fcf9e987/Assets/Scripts/Global/DummyTouchPanelRenderer.cs).
+Its `DisplaySensor` path reads raw sensor state independently of judgment and `PlayDebug` audio.
+Its source defaults disable this display; it uses 34 physical regions including separate C slots,
+with direct active/idle colour changes. Wmai deliberately defaults the requested view on, displays
+33 existing logical regions, adds labels and uses its own cyan/short-fade design. No Unity C#,
+shader, prefab, mesh or audio assets were copied, and no Unity runtime/latency comparison was run.
+
+Focused checks: `input-area-feedback.test.ts`, `scene.test.ts`, `touch-panel.browser.js` and
+`touch-feedback.browser.js`. Real Chromium covers the display/input boundary; controlled replays
+check raw judgment equivalence, not acoustic latency or real-controller geometry.
+
 ### Independent immediate button feedback (opt-in prototype)
 
 **即时按键音** in the timing panel is a separate, default-off, session-only input click. A fresh mapped
