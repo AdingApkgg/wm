@@ -292,6 +292,28 @@ serial timestamps begin at JavaScript receipt. Automated/synthetic fixtures prov
 regressions, not hardware feel. Judgment windows, grading clocks, input geometry, the audio backend and
 vendored engine are unchanged; this phase does not optimize or replace the input/audio pipeline.
 
+### Immediate-dispatch admission experiment
+
+`packages/gameplay/test/immediate-equivalence.test.ts` replays the same input/held and frame timeline
+through real `InputManager`/`JudgeSession` instances. The control drains all buttons, then all areas,
+then advances once per frame. The candidate drains after each input event but never calls extra
+`advance`, changes held integration, or alters judgment windows.
+
+The naive candidate is **not admitted**: a mixed-lane replay changes current/best combo despite equal
+counts, achievement and DX. A separately supplied non-affine clock example also crosses the existing
+CRITICAL boundary and changes DX; this is a controlled clock fixture, not measured browser drift.
+The admission gate compares unrounded raw snapshots; rounded literals are presentation only. Short
+hold/touch-hold releases and nonzero frame-sampled body integration, an unsettled slide prefix/early
+completion and a long-frame spawn boundary are also checked. This controlled model uses the default-speed approach and the millisecond-based
+frame-dt expression; it does not directly run `Game.frame` or prove native audio latency. Green `unsafe` characterizations confirm rejection, not a successful low-latency mode.
+
+There is no production immediate-input flag or changed gameplay path. Accepting different event order
+or a different judgment-clock reference requires a separate explicit decision. Run the focused replay:
+
+```sh
+bun run vitest run --project unit packages/gameplay/test/immediate-equivalence.test.ts
+```
+
 ## Production
 
 The public site uses Caddy behind Cloudflare Tunnel, serving a built snapshot rather than Vite's
