@@ -15,8 +15,10 @@ const CSS = `
    The canvas stays opaque, and remote images never enter its bitmap. */
 .wmai-field canvas { position:relative; z-index:1; mix-blend-mode:screen;
   width:100%; height:100%; display:block; touch-action:none; }
+/* The cover sits under a screen-blended canvas, so a bright cover would wash the judge ring
+   into white haze. Darken it into a watermark and keep only a low opacity on top. */
 .wmai-bg { position:absolute; inset:0; z-index:0; background-size:cover; background-position:center;
-  opacity:.18; clip-path:circle(49.5%); pointer-events:none; }
+  opacity:.1; filter:brightness(.45) saturate(.9); clip-path:circle(49.5%); pointer-events:none; }
 .wmai-hud { position:absolute; inset:0; z-index:3; pointer-events:none; }
 .wmai-combo { position:absolute; left:50%; top:37%; transform:translate(-50%,-50%);
   font-size:clamp(28px,7cqw,64px); font-weight:800; letter-spacing:.04em; text-shadow:0 2px 12px #000a;
@@ -277,10 +279,16 @@ export class Hud {
     this.bg.style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
   }
 
-  /** Background intensity in percent (0–40); non-finite input restores the 18% default. */
+  /** Background intensity in percent (0–40); non-finite input restores the 18% default.
+   * The cover is darkened before compositing, so the flat white haze that hid the judge ring
+   * never comes back: brightness only ramps up to the default and above it only opacity grows. */
   setBackgroundBrightness(value: number) {
     const percent = Number.isFinite(value) ? Math.max(0, Math.min(40, value)) : 18;
-    this.bg.style.opacity = String(percent / 100);
+    const t = Math.min(percent, 18) / 18;
+    const opacity = t * 0.1 + (Math.max(percent, 18) - 18) / 22 * 0.08;
+    const brightness = 0.2 + t * 0.25;
+    this.bg.style.opacity = opacity.toFixed(4);
+    this.bg.style.filter = `brightness(${brightness.toFixed(3)}) saturate(.9)`;
   }
 
   /** Toggle only the extra success rings; judgment labels always remain enabled. */

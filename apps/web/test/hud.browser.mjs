@@ -11,6 +11,16 @@ const rings = () => [...host.querySelectorAll('.wmai-hit')];
 const activeRings = () => rings().filter((el) => el.classList.contains('play'));
 const activeJudges = () => [...host.querySelectorAll('.wmai-judge.play')];
 const nextFrame = () => new Promise(requestAnimationFrame);
+const num = (value) => Number.parseFloat(value);
+// Reads the live veil numbers so assertions survive equivalent-but-reformatted computed filters.
+const backgroundVeil = () => {
+  const style = getComputedStyle(host.querySelector('.wmai-bg'));
+  return {
+    opacity: num(style.opacity),
+    brightness: num(/brightness\(([\d.]+)\)/.exec(style.filter)?.[1] ?? 'NaN'),
+    saturation: num(/saturate\(([\d.]+)\)/.exec(style.filter)?.[1] ?? 'NaN'),
+  };
+};
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 beforeEach(() => {
@@ -87,16 +97,25 @@ test('background stacking, circular clip and brightness contract', () => {
   expect(canvasStyle.mixBlendMode, 'opaque canvas must screen-blend').toBe('screen');
   expect(canvasStyle.opacity, 'canvas must not be made translucent').toBe('1');
   expect(bgStyle.clipPath, 'background must be circular').toMatch(/circle\(49\.5%/);
-  expect(bgStyle.filter, 'background must not be blurred').toBe('none');
-  expect(bgStyle.opacity, 'default brightness must be 18%').toBe('0.18');
+  expect(bgStyle.filter, 'background must not be blurred').not.toMatch(/blur/);
+  // Brightness is a dimming watermark, not a white haze: the cover is darkened before it is
+  // composited under the screen-blended canvas, so bright covers cannot wash out the judge ring.
+  expect(backgroundVeil(), 'default brightness must dim the cover').toEqual({ opacity: 0.1, brightness: 0.45, saturation: 0.9 });
   hud.setBackgroundBrightness(100);
-  expect(getComputedStyle(bg).opacity, 'brightness upper clamp').toBe('0.4');
+  expect(backgroundVeil(), 'brightness upper clamp').toEqual({ opacity: 0.18, brightness: 0.45, saturation: 0.9 });
   hud.setBackgroundBrightness(-5);
-  expect(getComputedStyle(bg).opacity, 'brightness lower clamp').toBe('0');
-  hud.setBackgroundBrightness(23);
-  expect(getComputedStyle(bg).opacity, 'brightness percentage').toBe('0.23');
+  expect(backgroundVeil(), 'brightness lower clamp').toEqual({ opacity: 0, brightness: 0.2, saturation: 0.9 });
+  // Above the default the cover must get denser, never brighter, or the haze returns at high settings.
+  const raised = [18, 23, 30, 40].map((value) => {
+    hud.setBackgroundBrightness(value);
+    return backgroundVeil();
+  });
+  expect(raised.map(({ brightness }) => brightness), 'brightness pinned at the default').toEqual([0.45, 0.45, 0.45, 0.45]);
+  expect(raised.map(({ opacity }) => opacity), 'veil density grows monotonically').toEqual(
+    [...raised.map(({ opacity }) => opacity)].sort((a, b) => a - b));
+  expect(raised[1].opacity).toBeCloseTo(0.11818, 4);
   hud.setBackgroundBrightness(NaN);
-  expect(getComputedStyle(bg).opacity, 'invalid brightness must use default').toBe('0.18');
+  expect(backgroundVeil(), 'invalid brightness must use default').toEqual({ opacity: 0.1, brightness: 0.45, saturation: 0.9 });
   hud.setBackground(null);
   expect(bg.style.backgroundImage, 'missing background leaves black field').toBe('');
   expect(getComputedStyle(hud.field).backgroundColor).toBe('rgb(0, 0, 0)');
