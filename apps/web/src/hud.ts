@@ -347,6 +347,8 @@ export class Hud {
     if (html === null) return null;
     this.panel = div('wmai-panel', this.layer);
     const card = div('wmai-card', this.panel);
+    // Card markup is a fixed internal template; callers escape every dynamic field themselves.
+    // pi-lens-ignore: no-inner-html -- fixed internal template, dynamic fields escaped by callers
     card.innerHTML = html;
     /* actions live under the card, not inside it, so a card redraw cannot lose them */
     card.appendChild(this.acts);
