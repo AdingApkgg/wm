@@ -16,4 +16,4 @@ modifiers, `[8:1]` delays) and a cleaned-up copy would stop covering it.
 
 `100022-in-chaos/bg.webp` is that entry's cover, downscaled to half size (200×200, WebP q72) so the
 cover-veil contract can assert a real image without shipping a 300 KB PNG. Audio is not recorded —
-the tests route `track.mp3` to the existing `public/songs/demo/track.mp3` fixture.
+the tests fulfil `track.mp3` with `apps/web/test/fixtures/songs/demo/track.mp3`.

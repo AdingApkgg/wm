@@ -1,7 +1,7 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
 const test = browserTests({
-  path: '/play/builtin%3Ademo', state: 'ready',
+  path: '/play/builtin%3Ajudgetest', state: 'ready',
   setup: p => p.evaluate(() => { window.wmai.audio.play = async () => {}; }),
 });
 

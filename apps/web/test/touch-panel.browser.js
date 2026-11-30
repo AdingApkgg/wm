@@ -1,11 +1,12 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
 const test = browserTests({
-  path: '/play/builtin%3Ademo', state: 'ready',
+  path: '/play/builtin%3Ajudgetest', state: 'ready',
   setup: async p => {
     await p.evaluate(async () => {
       const { TouchPanelView } = await new Function('return import("/src/touch-panel.ts")')();
-      const geometry = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/index.ts")')();
+      // Function bodies are not transformed by Vite, so a bare alias needs the `/@id/` prefix.
+      const geometry = await new Function('return import("/@id/@wmai/gameplay")')();
       const host = document.createElement('div');
       host.id = 'touch-panel-fixture';
       host.className = 'wmai-field'; // Must not inherit the field's canvas sizing/stacking rules.

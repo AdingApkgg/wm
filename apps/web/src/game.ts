@@ -733,10 +733,14 @@ export class Game {
 
   /* ──────── songs ──────── */
 
-  /** The unpacked fixtures under public/songs — the built-in demo and the test charts. */
+  /**
+   * `builtin:<dir>` charts are test fixtures (see `apps/web/test/fixtures/songs`), routed from disk
+   * by the browser suite. Nothing under `public/` ships a chart any more; playable songs come from
+   * the library or the online catalogue.
+   */
   private async loadFolder(dir: string, signal?: AbortSignal): Promise<AdxSong> {
     const res = await fetch(`/songs/${dir}/maidata.txt`, { signal });
-    if (!res.ok) throw new Error(`/songs/${dir}: ${res.status}`);
+    if (!res.ok) throw new Error(`/songs/${dir}: HTTP ${res.status}`);
     return { name: dir, maidata: await res.text(), trackUrl: `/songs/${dir}/track.mp3`, release() {} };
   }
 
@@ -778,34 +782,21 @@ export class Game {
     const [songs, scores] = await Promise.all([library.songs(), library.scores()]);
     this.scores = new Map(scores.map((s) => [`${s.songId}/${s.diff}`, s]));
     this.savedIds = new Set(songs.map((s) => s.id));
-    this.entries = [
-      {
-        id: 'builtin:demo', title: 'ウミユリ海底譚', artist: 'n-buna (内置)', levels: { 5: '13.4' },
-        load: async (signal) => {
-          const res = await fetch('/songs/demo/maidata.txt', { signal });
-          if (!res.ok) throw new Error(`内置谱面：HTTP ${res.status}`);
+    this.entries = songs.map((rec): Entry => ({
+      id: rec.id, title: rec.title, artist: rec.artist, levels: rec.levels, cover: rec.cover,
+      load: async () => {
+        if (rec.loose) {
+          const { maidata, audio, bg } = rec.loose;
+          const trackUrl = URL.createObjectURL(audio);
+          const bgUrl = bg ? URL.createObjectURL(bg) : undefined;
           return {
-            name: 'demo', maidata: await res.text(),
-            trackUrl: '/songs/demo/track.mp3', release() { /* static asset */ },
+            name: rec.name, maidata, trackUrl, bgUrl, audioBlob: audio, bgBlob: bg,
+            release() { URL.revokeObjectURL(trackUrl); if (bgUrl) URL.revokeObjectURL(bgUrl); },
           };
-        },
+        }
+        return readAdx(await rec.bytes!.arrayBuffer(), rec.name);
       },
-      ...songs.map((rec): Entry => ({
-        id: rec.id, title: rec.title, artist: rec.artist, levels: rec.levels, cover: rec.cover,
-        load: async () => {
-          if (rec.loose) {
-            const { maidata, audio, bg } = rec.loose;
-            const trackUrl = URL.createObjectURL(audio);
-            const bgUrl = bg ? URL.createObjectURL(bg) : undefined;
-            return {
-              name: rec.name, maidata, trackUrl, bgUrl, audioBlob: audio, bgBlob: bg,
-              release() { URL.revokeObjectURL(trackUrl); if (bgUrl) URL.revokeObjectURL(bgUrl); },
-            };
-          }
-          return readAdx(await rec.bytes!.arrayBuffer(), rec.name);
-        },
-      })),
-    ];
+    }));
   }
 
   private initFileInput() {
@@ -1025,6 +1016,8 @@ export class Game {
     const list = this.onlineInput?.parentElement?.querySelector<HTMLElement>('.wmai-list');
     if (!list) return;
     const scrollTop = list.scrollTop;
+    // Built from escaped fields; only the fixed row skeleton below is literal markup.
+    // pi-lens-ignore: no-inner-html -- per-row values escaped by escapeHtml/coverUrl
     list.innerHTML = this.online.length ? this.online.map((e, i) => `
       <div class="wmai-row${i === this.onlineSel ? ' sel' : ''}" data-i="${i}">
         <img class="cv" loading="lazy" src="${escapeHtml(coverUrl(e))}" alt=""
@@ -1749,7 +1742,7 @@ export class Game {
     }).join('');
     const card = this.hud.showCard(`
       <h1>选择乐曲</h1><h2>${this.entries.length} 首　拖入 .adx 谱面包即可导入</h2>
-      <div class="wmai-list">${rows || '<div class="wmai-empty">还没有谱面，拖一个 .adx 进来吧</div>'}</div>
+      <div class="wmai-list">${rows || '<div class="wmai-empty">还没有谱面，拖一个 .adx 进来，或按 <span class="key">Tab</span> 去在线曲库挑一首</div>'}</div>
       <div class="hint"><span class="key">↑↓</span> 选择　<span class="key">Enter</span> 确定　<span class="key">Del</span> 删除　<span class="key">O</span> 导入　<span class="key">Tab</span> 在线曲库</div>`);
     card?.querySelectorAll<HTMLElement>('.wmai-row').forEach((row) => {
       row.addEventListener('click', () => void this.choose(Number(row.dataset.i)));
@@ -1775,11 +1768,6 @@ export class Game {
 
 /** The one game instance: the routes are a thin shell around it. */
 export const game = new Game();
-
-/** The entry's loader is async; this keeps the call site flat. */
-async function readAdxFileOfEntry(entry: Entry): Promise<AdxSong> {
-  return entry.load();
-}
 
 function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);

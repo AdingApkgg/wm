@@ -2,6 +2,9 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
+/* The workspace packages are TS source, so they are aliased straight to their entry points. Tests
+   import them through these aliases rather than an absolute `/@fs/...` path, which would only
+   resolve on the machine the repo was cloned to. */
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const apiProxy = { '/api': { target: process.env.WMAI_API_ORIGIN || 'http://127.0.0.1:3102' } };
 

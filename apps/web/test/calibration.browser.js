@@ -1,10 +1,10 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
 const test = browserTests({
-  path: '/play/builtin%3Ademo', state: 'ready',
+  path: '/play/builtin%3Ajudgetest', state: 'ready',
   setup: p => p.evaluate(async () => {
         // Keep native browser imports out of Vitest's Node-side SSR transform.
-        const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
+        const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
         const g = window.wmai;
         g.set = parseMaidata('&title=Calibration Test · 合成输入验收\n&wholebpm=120\n&inote_5=(120){4}'
           + Array.from({ length: 64 }, (_, i) => String(i % 8 + 1)).join(',') + ',E');
@@ -77,7 +77,7 @@ const test = browserTests({
 
   test('a short chart cannot launch a tagged trial through UI or action dispatch', async p => {
     await p.evaluate(async () => {
-      const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
+      const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
       const g = window.wmai;
       g.set = parseMaidata('&title=Short trial\n&inote_5=(120){4}' + Array(16).fill('1').join(',') + ',E');
       g.diffIdx = 0; g.notes = g.diff.notes;

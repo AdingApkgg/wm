@@ -12,11 +12,11 @@
 import { readFile } from 'node:fs/promises';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { browserTests, check, TEST_BASE_URL } from './support/browser-tests.ts';
+import { readSongFixture } from './support/song-fixtures.ts';
 
 const RED_LOG = '/tmp/wmai-online-anomaly.log';
 const FIXTURE_ENTRY_BASE = 'https://fixture.online.invalid/';
 const TARGET_IDS = ['100022-in-chaos', '10-love-joy', '100121'];
-const AUDIO_FIXTURE = `${TEST_BASE_URL}/songs/demo/track.mp3`;
 
 const fixture = (path) => new URL(`./fixtures/online/${path}`, import.meta.url);
 
@@ -47,7 +47,8 @@ const covers = async (id) => {
 };
 
 async function installOnlineRoutes(page) {
-  audio ??= await (await page.request.get(AUDIO_FIXTURE)).body();
+  // `page.request` bypasses the page's routes, so the stand-in track is read straight off disk.
+  audio ??= await readSongFixture('demo', 'track.mp3');
   await page.route(`${FIXTURE_ENTRY_BASE}**`, async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -137,7 +138,7 @@ async function playShort(page, id) {
 }
 
 const test = browserTests({
-  path: '/play/builtin%3Ademo',
+  path: '/play/builtin%3Ajudgetest',
   state: 'ready',
   setup: async (page) => { await loadFixtures(); await installOnlineRoutes(page); },
 });

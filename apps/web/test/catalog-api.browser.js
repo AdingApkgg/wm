@@ -1,4 +1,5 @@
 import { browserTests, check, TEST_BASE_URL } from './support/browser-tests.ts';
+import { readSongFixture } from './support/song-fixtures.ts';
 import { createApp } from '../../api/src/app.ts';
 import { CatalogStore } from '../../api/src/catalog.ts';
 
@@ -14,11 +15,7 @@ async function installMedia(p) {
     if (path.endsWith('/cover.svg')) return route.fulfill({ contentType: 'image/svg+xml', body: SVG });
     if (path.endsWith('/maidata.txt')) return route.fulfill({ contentType: 'text/plain', body: UTAGE, headers: { 'access-control-allow-origin': '*' } });
     if (path.endsWith('/track.mp3')) {
-      audio ??= (async () => {
-        const response = await p.request.get(`${TEST_BASE_URL}/songs/demo/track.mp3`);
-        check(response.ok(), 'local audio fixture is unavailable');
-        return response.body();
-      })();
+      audio ??= readSongFixture('demo', 'track.mp3');
       return route.fulfill({ contentType: 'audio/mpeg', body: await audio, headers: { 'access-control-allow-origin': '*' } });
     }
     throw new Error(`Unexpected media fixture request: ${route.request().url()}`);
@@ -405,12 +402,12 @@ test('leaving aborts a delayed catalog response and it cannot replace a newer pl
     await entered.promise;
     await p.locator('[data-act="back"]').click();
     await p.waitForFunction(() => window.wmai.state === 'select');
-    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
+    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:judgetest' }));
     await p.waitForFunction(() => window.wmai.state === 'ready');
     check(await p.evaluate(() => window.__catalogFetches.at(-1).aborted), 'leaving online did not cancel its request');
     delayed.release();
     await p.waitForFunction(() => window.__catalogFetches.at(-1).resolved);
-    check(await p.evaluate(() => window.wmai.state === 'ready' && window.wmai.entryId === 'builtin:demo' && !document.querySelector('.wmai-search')), 'late catalog response stole the newer play screen');
+    check(await p.evaluate(() => window.wmai.state === 'ready' && window.wmai.entryId === 'builtin:judgetest' && !document.querySelector('.wmai-search')), 'late catalog response stole the newer play screen');
     assertPagedOnly(api);
   } finally { delayed.release(); }
 });

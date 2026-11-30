@@ -33,9 +33,10 @@ bun run test:unit    # headless logic + generated view checks
 bun run test:hud     # native Chromium HUD checks, normal + reduced motion
 ```
 
-Charts are `.adx` packages (`maidata.txt`, `track.mp3`, `bg.*`). Drop one onto the selection screen or
-press <kbd>O</kbd>; bundled demo charts live in `apps/web/public/songs`. <kbd>Tab</kbd> opens the
-online catalogue.
+Charts are `.adx` packages (`maidata.txt`, `track.mp3`, `bg.*`). Drop one onto the selection screen,
+press <kbd>O</kbd>, or pick a song from the online catalogue (<kbd>Tab</kbd>). No chart ships inside the
+site: `/songs/*` is only a path convention, and the browser tests fulfil it from
+`apps/web/test/fixtures/songs` through a route.
 
 Controls: <kbd>Q W E</kbd> / <kbd>A D</kbd> / <kbd>Z X C</kbd> for the eight buttons, drag for slides,
 <kbd>Esc</kbd> to pause, <kbd>K</kbd> to calibrate the offset. <kbd>-</kbd>/<kbd>=</kbd> shift the
@@ -80,7 +81,7 @@ Screens are addresses, so refresh, back/forward and shared links work:
 | --- | --- |
 | `/` | song list |
 | `/online` | online catalogue |
-| `/play/<id>` | a song (`builtin:demo`, a library id, or `url:<url>` for a remote package) |
+| `/play/<id>` | a song (`builtin:<dir>` fixture, a library id, or `url:<url>` for a remote package) |
 | `/play/<id>/calibrate` | offset calibration for that song |
 | `/result/<id>` | the result of the run still in memory; on a fresh load it falls back to `/play/<id>` |
 

@@ -1,6 +1,6 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
-const test = browserTests({ path: '/play/builtin%3Ademo', state: 'ready' });
+const test = browserTests({ path: '/play/builtin%3Ajudgetest', state: 'ready' });
 
 const settings = p => p.evaluate(() => {
   const g = window.wmai;
@@ -22,7 +22,7 @@ const open = async p => {
 // Real chart, input queues, Game.frame, JudgeSession and SoundBank throughout.
 // Only the music transport is stopped/stubbed; no queue or judging replacement.
 const prepare = (p, chart = '1,E', enabled = true) => p.evaluate(async ({ chart, enabled }) => {
-  const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
+  const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
   const g = window.wmai;
   g.audio.stop();
   g.audio.play = async () => {};
@@ -322,7 +322,7 @@ test('real keyboard, synthetic PointerEvent handlers and manual panelDown preser
   });
   await p.keyboard.up('w');
   const others = await p.evaluate(async () => {
-    const { areaCenter } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/areas.ts")')();
+    const { areaCenter } = await new Function('return import("/@id/@wmai/gameplay")')();
     const g = window.wmai, i = g.input, canvas = g.canvas, r = canvas.getBoundingClientRect();
     const pos = areaCenter('A2', g.layout());
     const down = new PointerEvent('pointerdown', { pointerId: 73, pointerType: 'touch', bubbles: true, cancelable: true,
@@ -590,8 +590,9 @@ test('run-local capacity/reset/start/restart and pause/countdown never retain or
     g.state = 'ready'; g.act('latency');
     const wasOpen = g.latencyOpen;
     g.state = 'loading'; // Prevent rAF from rendering the outgoing synthetic chart while loading.
-    const song = await g.loadFolder('demo');
-    await g.play(song, 'builtin:demo', new AbortController().signal);
+    // Resolve a real fixture chart the same way a deep link would, instead of poking a parser in.
+    const song = await g.loadFolder('judgetest');
+    await g.play(song, 'builtin:judgetest', new AbortController().signal);
     return { before, wasOpen, snapshot: g.inputLatency, state: g.state, open: g.latencyOpen,
       active: g.activeLatency, judge: g.judge, notes: g.notes.length };
   });

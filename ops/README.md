@@ -132,7 +132,9 @@ Confirm the run mount and production Caddy routes are active, then check through
 
 - `/api/health` and `/api/catalog?limit=1`: successful JSON responses, with catalog data;
 - `/api` and `/api/not-found`: API JSON 404 responses, not `index.html`;
-- `/` and `/play/builtin%3Ademo`: the existing frontend HTML loads normally;
+- `/` and `/play/builtin%3Ajudgetest`: the existing frontend HTML loads normally (the fixture chart
+  itself is not deployed, so the deep link may end in the load-error card — the shell is what is
+  being checked);
 - An actual hashed `/assets/*` file: 200 with immutable `Cache-Control`;
 - Random missing `/assets/*`, `/songs/*`, `/shots/*`, and `/src/*` files: 404.
 

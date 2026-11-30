@@ -1,11 +1,11 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
-const test = browserTests({ path: '/play/builtin%3Ademo', state: 'ready' });
+const test = browserTests({ path: '/play/builtin%3Ajudgetest', state: 'ready' });
 
 const prepare = async (p, chart = ',,,,,,,,,E') => {
   await p.evaluate(async chart => {
-    const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
-    const geometry = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/areas.ts")')();
+    const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
+    const geometry = await new Function('return import("/@id/@wmai/gameplay")')();
     const g = window.wmai;
     const f = window.__touch = { raw: 0, geometry };
     f.assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -90,7 +90,7 @@ test('ready DOM contains all 33 idle touch sensor shapes', async p => {
 
 test('empty-chart center pointer down marks C held before the next RAF or judgment', async p => {
   const immediate = await p.evaluate(async () => {
-    const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
+    const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
     const g = window.wmai;
     g.set = parseMaidata('&title=Touch feedback empty fixture\n&wholebpm=120\n&inote_5=(120){4}E');
     g.diffIdx = 0; g.notes = g.diff.notes;

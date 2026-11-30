@@ -1,6 +1,6 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
-const test = browserTests({ path: '/play/builtin%3Ademo', state: 'ready' });
+const test = browserTests({ path: '/play/builtin%3Ajudgetest', state: 'ready' });
 
   test('old 0.5ms-step preferences are backed up, reset and flagged for recalibration', async (p) => {
     const value = await p.evaluate(() => ({ tuning: window.wmai.judgeTuning, old: localStorage.getItem('wmai_judgeab'), backup: localStorage.getItem('wmai_judgeab_legacy_backup'), prefs: JSON.parse(localStorage.getItem('wmai_judgeab_v2') || 'null'), text: document.querySelector('.wmai-card').innerText }));
@@ -59,7 +59,7 @@ const test = browserTests({ path: '/play/builtin%3Ademo', state: 'ready' });
   test('positive A can bring a negative-first guide event after the music start', async (p) => {
     const result = await p.evaluate(async () => {
       // Native browser import: do not let Vitest rewrite this into an SSR helper.
-      const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
+      const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
       const g = window.wmai;
       g.set = parseMaidata('&title=Negative first\n&first=-0.01\n&inote_5=(120){4}1,E');
       g.diffIdx = 0;

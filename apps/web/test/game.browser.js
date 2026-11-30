@@ -44,16 +44,18 @@ const test = browserTests({ path: '/', state: 'select' });
   test('cancel during audio preparation releases the failed package and reloads the old song safely', async (p) => {
     await p.evaluate(async () => {
       const g = window.wmai;
-      await g.applyRoute({ name: 'play', id: 'builtin:demo' });
+      await g.applyRoute({ name: 'play', id: 'builtin:judgetest' });
       window.__releasedAudio = 0;
       g.entries.push({ id: 'fixture:audio', title: 'Audio', artist: 'Test', levels: {}, load: async () => ({
         name: 'Audio', maidata: g.current.maidata, trackUrl: '/songs/judgetest/track.mp3', release() { window.__releasedAudio++; },
       }) });
     });
-    let release, entered;
+    let release, entered, attempts = 0;
     const gate = new Promise((r) => { release = r; });
     const seen = new Promise((r) => { entered = r; });
+    // Only the pending load is held then aborted; the old song re-arms from the same path afterwards.
     await p.route('**/songs/judgetest/track.mp3', async (route) => {
+      if (attempts++) return route.fallback();
       entered();
       await gate;
       await route.abort().catch(() => {});
@@ -65,24 +67,24 @@ const test = browserTests({ path: '/', state: 'select' });
         const g = window.wmai;
         await g.applyRoute({ name: 'select' });
         await window.__audioPending;
-        await g.applyRoute({ name: 'play', id: 'builtin:demo' });
+        await g.applyRoute({ name: 'play', id: 'builtin:judgetest' });
       });
       const value = await p.evaluate(() => ({ state: window.wmai.state, id: window.wmai.entryId, audio: !!(window.wmai.audio.buffer || window.wmai.audio.media), released: window.__releasedAudio }));
-      check(value.state === 'ready' && value.id === 'builtin:demo' && value.audio, 'old song re-armed without prepared audio');
+      check(value.state === 'ready' && value.id === 'builtin:judgetest' && value.audio, 'old song re-armed without prepared audio');
       check(value.released === 1, 'failed audio package was not released exactly once');
     } finally { release(); }
   });
 
   test('Escape can cancel the initial deep-link load before initialization finishes', async (p) => {
-    const maidata = await p.evaluate(async () => (await fetch('/songs/demo/maidata.txt')).text());
     let release;
     const gate = new Promise((r) => { release = r; });
-    await p.route('**/songs/demo/maidata.txt', async (route) => {
+    // Charts are fixtures on disk now; hold the real one back instead of reading it up front.
+    await p.route('**/songs/judgetest/maidata.txt', async (route) => {
       await gate;
-      await route.fulfill({ status: 200, body: maidata }).catch(() => {});
+      await route.fallback().catch(() => {});
     });
     try {
-      await p.goto(`${TEST_BASE_URL}/play/builtin%3Ademo`, { waitUntil: 'domcontentloaded' });
+      await p.goto(`${TEST_BASE_URL}/play/builtin%3Ajudgetest`, { waitUntil: 'domcontentloaded' });
       await p.waitForFunction(() => window.wmai?.state === 'loading' && window.wmai.booted);
       await p.keyboard.press('Escape');
       await p.waitForFunction(() => window.wmai.state === 'select', null, { timeout: 2000 });
@@ -91,7 +93,7 @@ const test = browserTests({ path: '/', state: 'select' });
   });
 
   test('A shifts the judged instant as well as the drawn field', async (p) => {
-    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
+    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:judgetest' }));
     const grades = await p.evaluate(() => {
       const g = window.wmai;
       g.audio.play = async () => {}; // Isolate scheduling; JudgeSession and frame input stay real.
@@ -121,7 +123,7 @@ const test = browserTests({ path: '/', state: 'select' });
   test('leaving an import prevents its late failure from restoring the old ready screen', async (p) => {
     const state = await p.evaluate(async () => {
       const g = window.wmai;
-      await g.applyRoute({ name: 'play', id: 'builtin:demo' });
+      await g.applyRoute({ name: 'play', id: 'builtin:judgetest' });
       let release;
       const gate = new Promise((r) => { release = r; });
       const pending = g.openFiles([{ name: 'broken.adx', arrayBuffer: async () => { await gate; throw new Error('fixture invalid package'); } }]);
@@ -134,7 +136,7 @@ const test = browserTests({ path: '/', state: 'select' });
   });
 
   test('scene overlay does not leak gameplay shortcuts', async (p) => {
-    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
+    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:judgetest' }));
     const before = await p.evaluate(() => ({ tuning: window.wmai.judgeTuning, index: window.wmai.diff.index }));
     await p.locator('[data-act="scene"]').click();
     await p.locator('[data-act="sceneclose"]').focus();
@@ -185,7 +187,7 @@ const test = browserTests({ path: '/', state: 'select' });
   });
 
   test('scene controls persist without changing note opacity or geometry', async (p) => {
-    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:demo' }));
+    await p.evaluate(() => window.wmai.applyRoute({ name: 'play', id: 'builtin:judgetest' }));
     const before = await p.evaluate(() => window.wmai.layout());
     await p.locator('[data-act="scene"]').tap();
     await p.locator('[aria-label="背景亮度"]').evaluate((el) => { el.value = '30'; el.dispatchEvent(new Event('input', { bubbles: true })); });

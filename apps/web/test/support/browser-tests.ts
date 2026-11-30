@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, test } from 'vitest';
 import { chromium, type Browser, type BrowserContext, type Page, type ViewportSize } from 'playwright';
 import { chromiumLaunchOptions, TEST_BASE_URL } from '../../../../test/browser-options.ts';
+import { installSongFixtures } from './song-fixtures.ts';
 
 export { TEST_BASE_URL };
 export const check = (ok: unknown, message: string) => { if (!ok) throw new Error(message); };
@@ -12,6 +13,8 @@ type CaseOptions = { viewport?: ViewportSize; legacy?: boolean };
 type SuiteOptions = {
   path: string;
   state: string;
+  /** Runs after the routes are installed but before the first navigation, where the page exists. */
+  route?: (page: Page) => Promise<unknown>;
   setup?: (page: Page) => Promise<unknown>;
 };
 
@@ -80,6 +83,9 @@ export function browserTests(options: SuiteOptions) {
         }, TEST_BASE_URL);
       }
       page = await context.newPage();
+      // Chart/audio fixtures are not in `dist/`, so they have to be routed before the first load.
+      await installSongFixtures(page);
+      await options.route?.(page);
       await page.goto(`${TEST_BASE_URL}${options.path}`);
       await page.waitForFunction(state => (window as any).wmai?.state === state, options.state);
       await options.setup?.(page);

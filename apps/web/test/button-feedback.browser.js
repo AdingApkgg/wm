@@ -1,6 +1,6 @@
 import { browserTests, check } from './support/browser-tests.ts';
 
-const test = browserTests({ path: '/play/builtin%3Ademo', state: 'ready' });
+const test = browserTests({ path: '/play/builtin%3Ajudgetest', state: 'ready' });
 
 // Real browser integration. Controlled transport replays below are semantic checks,
 // NOT natural latency benchmarks or hardware/acoustic latency measurements.
@@ -73,7 +73,7 @@ const prepare = async (p, options = {}) => {
   await p.waitForFunction(() => window.wmai.audio.context?.state === 'running');
   await p.evaluate(() => window.wmai.pause());
   await p.evaluate(async ({ controlled = true, chart = '1,E', enabled = true, hit = true, diagnostics = false }) => {
-    const { parseMaidata } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/chart.ts")')();
+    const { parseMaidata } = await new Function('return import("/@id/@wmai/gameplay")')();
     const g = window.wmai;
     g.audio.stop(); g.state = 'ready';
     g.set = parseMaidata(`&title=Button cue integration · synthetic software input\n&wholebpm=120\n&inote_5=(120){4}${chart}`);
@@ -174,7 +174,7 @@ test('native 12ms cue starts before keydown returns; empty press leaves score an
   check(after.taps.length === 1 && after.taps[0].at >= immediate.matchedReturn, 'old 90ms tap did not wait for RAF');
   check(after.score.combo === 1 && after.score.dx > 0 && after.cues.scheduled === 2, 'empty/matched inputs lost independent outcomes');
   check(after.latency.total === 6 && after.latency.metrics.soundCall.count === 1, 'cue was counted as judgment sound');
-  for (const [button, at] of [[8, immediate.emptyAt], [1, immediate.matchedAt]]) {
+  for (const [button] of [[8, immediate.emptyAt], [1, immediate.matchedAt]]) {
     const press = after.presses.find(x => x.method === 'pressButton' && x.args[0] === button);
     check(!!press && Number.isFinite(press.args[1]), `lost original button ${button} dispatch`);
     // Natural transport may advance another frame after this observation; formula is checked exactly in replay below.
@@ -184,7 +184,7 @@ test('native 12ms cue starts before keydown returns; empty press leaves score an
 test('fresh keyboard/pointer/serial sources overlap without throttling or derived-lane double cues', async p => {
   await prepare(p);
   await p.evaluate(async () => {
-    const { areaCenter } = await new Function('return import("/@fs/home/i/wmai/packages/gameplay/src/areas.ts")')();
+    const { areaCenter } = await new Function('return import("/@id/@wmai/gameplay")')();
     const g = window.wmai, f = window.__bf, i = g.input;
     const r = g.canvas.getBoundingClientRect();
     const pointer = (type, area, pointerId) => {
@@ -464,6 +464,9 @@ test('Game lifecycle stops only cue sources; new chart resets stats; cleanup fai
     const leaving = g.applyRoute({ name: 'select' });
     clean(sources, 'route leave'); await leaving;
     sources = arm();
+    // `prepare()` swapped in a synthetic chart under the *same* id, so a same-id deep link would
+    // short-circuit and keep the run in memory; a distinct id forces the real load path.
+    g.entryId = 'builtin:judgetest#synthetic';
     const loading = g.applyRoute({ name: 'play', id: 'builtin:judgetest' });
     clean(sources, 'new chart'); await loading;
     f.assert(g.state === 'ready' && g.buttonCueReport.total === 0,

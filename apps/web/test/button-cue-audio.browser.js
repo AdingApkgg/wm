@@ -3,7 +3,7 @@ import { browserTests, check } from './support/browser-tests.ts';
 
 const moduleUrl = `/@fs${fileURLToPath(new URL('../../../packages/audio/src/button-cue.ts', import.meta.url))}`;
 const test = browserTests({
-  path: '/play/builtin%3Ademo', state: 'ready',
+  path: '/play/builtin%3Ajudgetest', state: 'ready',
   setup: async p => {
     // Unlock the real Game transport with user activation; pause music, not its Context.
     await p.locator('[data-act="start"]').tap();
