@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import { ApiError, CatalogStore, digest, searchCatalog, VALID_ID } from './catalog';
+import { ApiError, CatalogStore, digest, findCatalogEntry, searchCatalog, VALID_ID } from './catalog';
 
 const badQuery = () => new ApiError(400, 'INVALID_QUERY', '查询参数无效');
 function params(c: Context, detail = false) {
@@ -89,7 +89,7 @@ export function createApp(store: CatalogStore): Hono {
     const options = params(c, true);
     const result = await store.get(options.force);
     checkRevision(options.revision, result.revision);
-    const entry = result.catalog.entries.find(e => e.id === id);
+    const entry = findCatalogEntry(result.catalog.entries, id);
     if (!entry) throw new ApiError(404, 'NOT_FOUND', '目录条目不存在');
     return success(c, entry, result.revision, result.stale, options.force);
   });

@@ -300,6 +300,15 @@ describe('detail and cancellation through full body/parse', () => {
     await expect(fetchCatalogEntry('42')).rejects.toThrow(/catalog.*(invalid|mismatch|id)/i);
     expect(meta.set).not.toHaveBeenCalled();
   });
+  test('accepts a bare chart number that the id merely starts with', async () => {
+    // The route resolves `/charts/42` style numbers, so the answer legitimately carries a longer id.
+    http({ ...entry, id: '42-in-chaos' });
+    expect(await fetchCatalogEntry('42')).toMatchObject({ id: '42-in-chaos' });
+  });
+  test.each(['4x2', '421', 'other-42'])('still rejects a bare number against the unrelated id %s', async id => {
+    http({ ...entry, id });
+    await expect(fetchCatalogEntry('42')).rejects.toThrow(/catalog.*(invalid|mismatch|id)/i);
+  });
   test('404 returns null and other failures remain readable', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json({ error: { code: 'NOT_FOUND', message: 'No song' } }, 404));
     expect(await fetchCatalogEntry('missing')).toBeNull();

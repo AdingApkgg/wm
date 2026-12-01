@@ -81,7 +81,7 @@ Screens are addresses, so refresh, back/forward and shared links work:
 | --- | --- |
 | `/` | song list |
 | `/online` | online catalogue |
-| `/play/<id>` | a song — `adxdl:<catalogId>`, the same **bare** `<catalogId>`, `builtin:<dir>` fixture, a library id, or `url:<url>` for a remote package |
+| `/play/<id>` | a song — `adxdl:<catalogId>`, the same **bare** `<catalogId>`, the source-site **chart number** (the id's numeric head, as in `/charts/100022`), `builtin:<dir>` fixture, a library id, or `url:<url>` for a remote package |
 | `/play/<id>/calibrate` | offset calibration for that song |
 | `/result/<id>` | the result of the run still in memory; on a fresh load it falls back to `/play/<id>` |
 
@@ -94,6 +94,11 @@ A bare catalogue id in `/play/<id>` is resolved like its `adxdl:` form and the a
 replaced with the canonical one, so a copied link is unambiguous. Library ids survive a bare link
 (the catalogue alphabet has no `:`), and `builtin:` / `url:` keep their prefix. A miss ends in the
 load-error card with `没有这首曲子`.
+
+A number-only id is also accepted as the source site's chart number (`/charts/100022` ↔
+`100022-in-chaos`). Exact ids win first; otherwise `GET /api/catalog/<number>` matches the single
+entry whose `page_url` ends in that number. A number two entries claim stays a 404 instead of a guess,
+and the whole thing costs the same one detail request on a miss.
 
 ## Online loading and playfield
 

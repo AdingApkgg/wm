@@ -273,6 +273,21 @@ export class CatalogStore {
   }
 }
 
+/**
+ * Source-site links are `/charts/<number>`, where the number is the entry id's numeric head
+ * (`/charts/100022` → `100022-in-chaos`). Exact ids win first; a bare number only resolves when
+ * exactly one entry claims it, so an ambiguous number stays a 404 instead of guessing.
+ */
+export function findCatalogEntry(entries: CatalogEntry[], id: string): CatalogEntry | undefined {
+  const exact = entries.find(e => e.id === id);
+  if (exact || !/^\d{1,32}$/.test(id)) return exact;
+  const tail = (entry: CatalogEntry) => {
+    try { return new URL(entry.page_url).pathname.split('/').filter(Boolean).pop(); } catch { return undefined; }
+  };
+  const matches = entries.filter(e => tail(e) === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /** Same scoring as the web, but examines the whole library and uses deterministic tie breakers. */
 export function searchCatalog(entries: CatalogEntry[], query: string): CatalogEntry[] {
   const q = query.trim().toLowerCase();

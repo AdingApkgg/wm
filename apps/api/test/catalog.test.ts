@@ -89,6 +89,28 @@ describe('Hono API contract', () => {
     expect((await (await h.app.request('/api/catalog?offset=999999')).json()).entries).toEqual([]);
   });
 
+  it('resolves a source-site chart number to the one entry whose id carries it', async () => {
+    const h = harness();
+    h.setFetch(async () => response([
+      { ...entry('100022-in-chaos', 'Chaos'), page_url: 'https://adxdls.saop.cc/charts/100022' },
+      { ...entry('1000220-other', 'Other'), page_url: 'https://adxdls.saop.cc/charts/1000220' },
+      { ...entry('11242', 'Plain'), page_url: 'https://adxdls.saop.cc/charts/11242' },
+      { ...entry('11242-extra', 'Extra'), page_url: 'https://adxdls.saop.cc/charts/112420' },
+    ]));
+    expect((await (await h.app.request('/api/catalog/100022')).json()).id).toBe('100022-in-chaos');
+    expect((await (await h.app.request('/api/catalog/11242')).json()).id).toBe('11242');
+    expect((await (await h.app.request('/api/catalog/112')).status)).toBe(404);
+    expect((await (await h.app.request('/api/catalog/999')).status)).toBe(404);
+    expect((await (await h.app.request('/api/catalog/100022')).status)).toBe(200);
+  });
+
+  it('refuses a chart number two entries claim', async () => {
+    const h = harness();
+    h.setFetch(async () => response([entry('777-alpha'), entry('777-beta')]));
+    expect((await h.app.request('/api/catalog/777')).status).toBe(404);
+    expect((await (await h.app.request('/api/catalog/777-alpha')).json()).id).toBe('777-alpha');
+  });
+
   it('rejects invalid queries/IDs before fetching, and stale revisions before conditional 304', async () => {
     const h = harness();
     for (const query of ['limit=0', 'limit=61', 'limit=1.5', 'limit=1e1', 'offset=-1', 'offset=1000001', 'offset=NaN', 'refresh=true', `q=${'a'.repeat(129)}`, 'limit=1&limit=2', 'url=https://evil.test', 'revision=']) {

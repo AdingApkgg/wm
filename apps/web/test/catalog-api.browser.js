@@ -414,6 +414,26 @@ test('bare ID naming a library song opens that package', async (p) => {
   check(api.requests.length === before, 'bare library ID still asked the catalog');
 });
 
+test('a source-site chart number opens the entry it belongs to', async (p) => {
+  const entry = { ...fixtureEntry(1), id: '100022-in-chaos', page_url: 'https://adxdls.saop.cc/charts/100022' };
+  const api = await installApi(p, [entry, fixtureEntry(2)]);
+  await p.goto(`${TEST_BASE_URL}/play/100022`);
+  await p.waitForFunction(() => window.wmai?.state === 'ready');
+  check(api.requests.length === 1 && api.requests[0].url.pathname === '/api/catalog/100022', 'chart number did not resolve through one detail request');
+  const result = await p.evaluate(() => ({ id: window.wmai.entryId, path: location.pathname }));
+  check(result.id === 'adxdl:100022-in-chaos', 'chart number did not prepare its song');
+  check(result.path === `/play/${encodeURIComponent('adxdl:100022-in-chaos')}`, 'chart number was not canonicalised in the address bar');
+  assertPagedOnly(api);
+});
+
+test('a source-site chart number two entries claim stays a readable miss', async (p) => {
+  const claimed = (index) => ({ ...fixtureEntry(index), id: `777-fixture-${index}`, page_url: 'https://adxdls.saop.cc/charts/777' });
+  await installApi(p, [claimed(1), claimed(2)]);
+  await p.goto(`${TEST_BASE_URL}/play/777`);
+  await p.waitForFunction(() => window.wmai?.state === 'load-error');
+  check((await p.evaluate(() => window.wmai.loadError)) === '没有这首曲子', 'ambiguous number did not stay a plain miss');
+});
+
 test('unknown bare ID reports a readable miss instead of a URI error', async (p) => {
   const api = await installApi(p);
   await p.goto(`${TEST_BASE_URL}/play/no-such-song`);

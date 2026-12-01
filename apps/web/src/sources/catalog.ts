@@ -269,12 +269,19 @@ export async function loadCatalog(force = false, options: CatalogOptions = {}): 
   return catalog;
 }
 
+/**
+ * A source-site `/charts/<number>` link only carries the numeric head, so a numeric request may
+ * legitimately answer with `<number>-<slug>`. Anything else must match exactly.
+ */
+const answers = (requested: string, answered: string): boolean =>
+  answered === requested || (/^\d{1,32}$/.test(requested) && answered.startsWith(`${requested}-`));
+
 /** Fetch only the selected entry, not the entire upstream catalogue. */
 export async function fetchCatalogEntry(id: string, signal?: AbortSignal): Promise<CatalogEntry | null> {
   const entry = await request(`/api/catalog/${encodeURIComponent(id)}`, 'catalog detail', signal, (res, text) => {
     if (res.status === 404) return null;
     const value = apiResponse(res, text);
-    if (!isEntry(value) || value.id !== id) throw new Error('catalog detail: invalid entry or mismatched id in response');
+    if (!isEntry(value) || !answers(id, value.id)) throw new Error('catalog detail: invalid entry or mismatched id in response');
     return value;
   });
   signal?.throwIfAborted();
