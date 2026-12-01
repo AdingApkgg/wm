@@ -35,3 +35,21 @@ describe('engine asset defaults', () => {
     expect(bytes.subarray(8, 12).toString('latin1')).toBe(magic);
   });
 });
+
+/**
+ * `/assets/*` is served immutable for a year. That is right for a hashed bundle and wrong for a miss:
+ * a 404 cached for a year outlives the redeploy that adds the file, and only a per-client cache purge
+ * clears it. `handle_errors` re-declares the header for error responses; `defer` is required, or the
+ * block's own `Cache-Control` is written first and wins.
+ */
+describe('ops/Caddyfile', () => {
+  const caddyfile = fileURLToPath(new URL('../../../ops/Caddyfile', import.meta.url));
+
+  test('errors under /assets/* are not immutable', async () => {
+    const source = await readFile(caddyfile, 'utf8');
+    const errors = source.slice(source.indexOf('handle_errors {'), source.indexOf('handle /assets/*'));
+    expect(errors).toContain('@assets path /assets/*');
+    expect(errors).toContain('defer');
+    expect(errors).toContain('Cache-Control "no-cache"');
+  });
+});

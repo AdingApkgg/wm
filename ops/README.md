@@ -136,7 +136,8 @@ Confirm the run mount and production Caddy routes are active, then check through
   itself is not deployed, so the deep link may end in the load-error card — the shell is what is
   being checked);
 - An actual hashed `/assets/*` file: 200 with immutable `Cache-Control`;
-- Random missing `/assets/*`, `/songs/*`, `/shots/*`, and `/src/*` files: 404.
+- Random missing `/assets/*`, `/songs/*`, `/shots/*`, and `/src/*` files: 404, and the miss under
+  `/assets/*` must report `Cache-Control: no-cache` (see the note below);
 
 Repeat representative checks through `https://wmai.saop.cc`. Confirm no Tunnel
 change is needed and old errors are not being served from cache. If the API fails
@@ -160,7 +161,9 @@ mv -Tf /home/i/.local/share/wmai/current.next /home/i/.local/share/wmai/current
 Changing only the FE symlink does not require a Caddy restart. Verify the homepage,
 deep links, catalog search/pagination/details, media loading from original sources,
 static caching, and missing-file 404 responses. HTML and unversioned files
-revalidate; hashed assets are immutable.
+revalidate; hashed assets are immutable. A miss under `/assets/*` is deliberately **not** immutable:
+`handle_errors` re-declares `Cache-Control: no-cache` there, so a file that is missing at deploy time
+cannot be cached as a 404 for a year in a client that already saved it.
 
 ## Coordinated rollback and retention
 

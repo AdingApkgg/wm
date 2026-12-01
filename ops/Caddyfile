@@ -13,6 +13,16 @@
 		reverse_proxy unix//run/wmai-api/api.sock
 	}
 
+	# A missing hashed asset must not be cached for a year: the browser would keep the 404 even after
+	# a correct redeploy, and only a cache purge on every client would clear it.
+	handle_errors {
+		@assets path /assets/*
+		header @assets {
+			defer
+			Cache-Control "no-cache"
+		}
+	}
+
 	handle /assets/* {
 		header Cache-Control "public, max-age=31536000, immutable"
 		file_server
