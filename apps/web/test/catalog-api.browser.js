@@ -382,6 +382,60 @@ test('deep link beyond the first 60 resolves by ID only and plays Utage slot 7',
   assertPagedOnly(api);
 });
 
+test('bare catalog ID in the URL resolves like the prefixed form', async (p) => {
+  const api = await installApi(p);
+  await p.goto(`${TEST_BASE_URL}/play/catalog-fixture-124`);
+  await p.waitForFunction(() => window.wmai?.state === 'ready');
+  check(api.requests.length === 1 && api.requests[0].url.pathname === '/api/catalog/catalog-fixture-124', 'bare ID did not resolve through one detail request');
+  const result = await p.evaluate(() => ({ id: window.wmai.entryId, notes: window.wmai.notes.length, path: location.pathname }));
+  check(result.id === 'adxdl:catalog-fixture-124' && result.notes === 4, 'bare ID did not prepare the song');
+  check(result.path === `/play/${encodeURIComponent('adxdl:catalog-fixture-124')}`, 'bare ID was not canonicalised in the address bar');
+  await p.locator('[data-act="start"]').click();
+  await p.waitForFunction(() => window.wmai.state === 'playing');
+  assertPagedOnly(api);
+});
+
+test('bare ID naming a library song opens that package', async (p) => {
+  const api = await installApi(p);
+  const saved = await p.evaluate(async () => {
+    const g = window.wmai;
+    await g.applyRoute({ name: 'online' });
+    await g.saveOnline(0);
+    const entry = g.entries[0];
+    await g.applyRoute({ name: 'select' });
+    return entry.id;
+  });
+  const before = api.requests.length;
+  await p.goto(`${TEST_BASE_URL}/play/${encodeURIComponent(saved)}`);
+  await p.waitForFunction(() => window.wmai?.state === 'ready');
+  const result = await p.evaluate(() => ({ id: window.wmai.entryId, path: location.pathname, stage: window.wmai.loadingStage }));
+  check(result.id === saved && result.path === `/play/${encodeURIComponent(saved)}`, 'bare library ID did not open the package in place');
+  check(result.stage === '谱面已就绪，正在准备音频', `bare library ID was treated as a catalog ID (stage: ${result.stage})`);
+  check(api.requests.length === before, 'bare library ID still asked the catalog');
+});
+
+test('unknown bare ID reports a readable miss instead of a URI error', async (p) => {
+  const api = await installApi(p);
+  await p.goto(`${TEST_BASE_URL}/play/no-such-song`);
+  await p.waitForFunction(() => window.wmai?.state === 'load-error');
+  check((await p.evaluate(() => window.wmai.loadError)) === '没有这首曲子', 'bare miss did not use the plain not-found message');
+  check(api.requests.length === 1 && api.requests[0].status === 404, 'bare miss did not make exactly one detail lookup');
+  check(await p.locator('[data-act="back"]').isVisible(), 'bare miss stranded navigation');
+});
+
+test('a remote package URL is read as a package, not as a catalogue ID', async (p) => {
+  const api = await installApi(p);
+  // `readAdxUrl` expects a package body, so a plain text answer still proves which branch ran.
+  await p.route('https://fixture.online.invalid/**', route => route.fulfill({ contentType: 'text/plain', body: 'not a package', headers: { 'access-control-allow-origin': '*' } }));
+  const raw = 'url:https://fixture.online.invalid/100121/maidata.txt';
+  await p.goto(`${TEST_BASE_URL}/play/${encodeURIComponent(raw)}`);
+  await p.waitForFunction(() => window.wmai?.state === 'ready' || window.wmai?.state === 'load-error');
+  const result = await p.evaluate(() => ({ path: location.pathname, error: window.wmai.loadError }));
+  check(result.path === `/play/${encodeURIComponent(raw)}`, 'url: form was rewritten in the address bar');
+  check(api.requests.length === 0, `url: form asked the catalogue (${api.requests.length} requests)`);
+  check(!result.error.includes('目录'), `url: form reported a catalogue error: ${result.error}`);
+});
+
 test('unknown deep ID uses a single real 404 without downloading the library', async (p) => {
   const api = await installApi(p);
   await p.goto(`${TEST_BASE_URL}/play/${encodeURIComponent('adxdl:missing-fixture')}`);

@@ -56,13 +56,24 @@ import {
   fetchCatalogEntry,
 } from './sources/catalog';
 import { makeThumb } from './sources/thumb';
-import { diagnostics as serialDiagnostics, serial } from './serial';
+import { serial } from './serial';
 import { type ScoreRecord, library, packageId } from './storage';
 
 /* ── Speed: the engine's own 3-9 hi-speed scale ── */
 const SP_MIN = 3, SP_MAX = 9, SP_STEP = 0.5, SP_DEF = 6;
 /** Engine constants: approach time at hi-speed 1.0, and its internal conversion factor. */
 const BASE_APPROACH_MS = 2250, HS_FACTOR = (2 / 3) * 0.9;
+
+/**
+ * A bare id is a catalogue id without its prefix, so `/play/<id>` can be shared by hand. Other
+ * schemes keep their prefix exact, and library ids (`sha8:len:name`) never satisfy the catalogue
+ * alphabet because of their colons. Returns `''` when the id is not a bare catalogue id.
+ */
+function catalogKey(id: string): string {
+  if (id.startsWith('adxdl:')) return id.slice('adxdl:'.length);
+  if (id.startsWith('builtin:') || id.startsWith('url:')) return '';
+  return /^[A-Za-z0-9._~-]{1,256}$/.test(id) ? id : '';
+}
 
 /** Seconds of music replayed before a resume, and the count-in that precedes it. */
 const REWIND = 1.0;
@@ -353,8 +364,9 @@ export class Game {
     this.loadController = controller;
     const { signal } = controller;
     if (this.state === 'online' || this.state === 'select') this.loadReturn = this.state;
+    const catalogId = catalogKey(id);
     this.loadingId = id;
-    this.loadingStage = id.startsWith('adxdl:') ? '正在查找在线谱面' : '正在读取谱面';
+    this.loadingStage = catalogId ? '正在查找在线谱面' : '正在读取谱面';
     this.loadError = '';
     // Audio preparation replaces the old track; it can no longer be re-armed from memory.
     this.entryId = '';
@@ -363,23 +375,30 @@ export class Game {
     this.state = 'loading';
     this.showCard();
     let song: AdxSong | null = null;
+    let canonical = id;
     try {
       if (id.startsWith('url:')) song = await readAdxUrl(id.slice(4), signal);
       else {
         const entry = this.entries.find((e) => e.id === id);
-        const online = entry ? null : await this.onlineById(id, signal);
-        signal.throwIfAborted();
         if (entry) song = await entry.load(signal);
-        else if (online) {
+        else if (catalogId) {
+          const online = await this.onlineById(`adxdl:${catalogId}`, signal);
+          signal.throwIfAborted();
+          if (!online) throw new Error('没有这首曲子');
           this.loadingStage = '正在下载谱面';
           this.showCard();
           song = await fetchEntrySong(online, signal);
+          canonical = `adxdl:${online.id}`;
         } else if (id.startsWith('builtin:')) song = await this.loadFolder(id.slice(8), signal);
         else throw new Error('没有这首曲子');
       }
       signal.throwIfAborted();
-      await this.play(song, id, signal);
+      await this.play(song, canonical, signal);
       song = null; // adopted by play(); only rejected/stale packages are released here
+      this.loadingId = canonical;
+      // Point the address bar at the canonical id so a copied link is unambiguous; replacing keeps
+      // the back button on the screen the bare link was opened from.
+      if (canonical !== id) this.go({ name: 'play', id: canonical }, true);
     } catch (err) {
       song?.release();
       if (signal.aborted) return;

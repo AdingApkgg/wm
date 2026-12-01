@@ -81,7 +81,7 @@ Screens are addresses, so refresh, back/forward and shared links work:
 | --- | --- |
 | `/` | song list |
 | `/online` | online catalogue |
-| `/play/<id>` | a song (`builtin:<dir>` fixture, a library id, or `url:<url>` for a remote package) |
+| `/play/<id>` | a song — `adxdl:<catalogId>`, the same **bare** `<catalogId>`, `builtin:<dir>` fixture, a library id, or `url:<url>` for a remote package |
 | `/play/<id>/calibrate` | offset calibration for that song |
 | `/result/<id>` | the result of the run still in memory; on a fresh load it falls back to `/play/<id>` |
 
@@ -89,6 +89,11 @@ The game stays one long-lived instance — `apps/web/src/routes.tsx` only maps t
 `Game.applyRoute()` and back through an injected navigator. In-run phases (ready → playing → paused)
 are internal: the URL names the song, not the phase, so refreshing never drops you into a half-judged
 run. `?song=<folder>` and `?adx=<url>` are kept as legacy deep links and rewritten to `/play/...`.
+
+A bare catalogue id in `/play/<id>` is resolved like its `adxdl:` form and the address bar is then
+replaced with the canonical one, so a copied link is unambiguous. Library ids survive a bare link
+(the catalogue alphabet has no `:`), and `builtin:` / `url:` keep their prefix. A miss ends in the
+load-error card with `没有这首曲子`.
 
 ## Online loading and playfield
 
