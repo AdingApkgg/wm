@@ -446,6 +446,12 @@ dev server. Deployment, cache policy and rollback: [ops/README.md](ops/README.md
 - Holds are graded on the ratio of body time actually held.
 - Track audio is decoded when the host allows reading it, otherwise it falls back to a streaming media
   element so a host without CORS headers still plays.
+- The engine's `/assets/maimai/chart/{sensor.webp,answer.wav}` defaults are served from
+  `apps/web/public/assets/maimai/chart/` (upstream MIT assets). `apps/web/test/public-assets.test.ts`
+  reads those paths back out of the engine source, so renaming either side fails the test instead of
+  404ing in production. The `sensor` judgment line cannot be selected yet, so the picture is fetched
+  but not drawn; `answer.wav` is only used by `AudioManager`, which the web app does not instantiate
+  (hit sounds come from `packages/audio`).
 
 ## Hand console (手台)
 
